@@ -142,19 +142,25 @@ export async function POST(
     ]);
 
     const senderPayload = serializeMessage(created, currentUser.id);
-    emitToUser(currentUser.id, "chat:message-created", {
-      conversationId,
-      message: senderPayload,
-    });
+    const broadcasts: Promise<void>[] = [
+      emitToUser(currentUser.id, "chat:message-created", {
+        conversationId,
+        message: senderPayload,
+      }),
+    ];
 
     if (!isSelfChat) {
       const peerId =
         conv.userAId === currentUser.id ? conv.userBId : conv.userAId;
-      emitToUser(peerId, "chat:message-created", {
-        conversationId,
-        message: serializeMessage(created, peerId),
-      });
+      broadcasts.push(
+        emitToUser(peerId, "chat:message-created", {
+          conversationId,
+          message: serializeMessage(created, peerId),
+        })
+      );
     }
+
+    await Promise.all(broadcasts);
 
     return NextResponse.json({ message: senderPayload }, { status: 201 });
   } catch (err) {

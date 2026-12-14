@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { io, type Socket } from "socket.io-client";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AuthUser } from "@/components/auth-portal";
+import { createClient as createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { sendUserBroadcast } from "@/lib/chat/supabase-realtime-client";
 import { CHAT_THEMES, ChatInsideMenu } from "@/components/chat/chat-inside-menu";
 import { ChatProfilePanel } from "@/components/chat/chat-profile-panel";
 import { ChatTopMenu } from "@/components/chat/chat-top-menu";
@@ -168,7 +170,8 @@ export function ChatWorkspace({
   const [voicePreviewUrl, setVoicePreviewUrl] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const socketRef = useRef<Socket | null>(null);
+  const supabaseRef = useRef<SupabaseClient | null>(null);
+  const onlineUserIdsRef = useRef<Set<string>>(new Set([initialUser.id]));
   const selectedIdRef = useRef<string | null>(selectedId);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingExpiryTimersRef = useRef<
@@ -211,8 +214,38 @@ export function ChatWorkspace({
     }
   }
 
-  const webrtc = useWebRtcCall(socketRef, user);
-  const { attachSocketHandlers } = webrtc;
+  const sendRtcSignal = useCallback(
+    async (
+      targetUserId: string,
+      eventName: string,
+      payload: Record<string, unknown>
+    ) => {
+      await sendUserBroadcast(
+        supabaseRef.current,
+        targetUserId,
+        eventName,
+        payload
+      );
+    },
+    []
+  );
+
+  const isPeerOnlineForCall = useCallback(
+    (peerId: string) => onlineUserIdsRef.current.has(peerId),
+    []
+  );
+
+  const webrtc = useWebRtcCall({
+    currentUser: user,
+    isRealtimeConnected: socketConnected,
+    isPeerOnline: isPeerOnlineForCall,
+    sendSignal: sendRtcSignal,
+  });
+
+  const webrtcSignalRef = useRef(webrtc.handleSignalEvent);
+  useEffect(() => {
+    webrtcSignalRef.current = webrtc.handleSignalEvent;
+  }, [webrtc.handleSignalEvent]);
 
   const activeThread =
     threads.find((t) => t.id === selectedId) ?? threads[0] ?? null;
@@ -282,57 +315,27 @@ export function ChatWorkspace({
   }, []);
 
   useEffect(() => {
-    const socket = io({
-      path: "/api/socketio",
-      withCredentials: true,
-      transports: ["websocket", "polling"],
-    });
-    socketRef.current = socket;
+    const supabase = createSupabaseBrowserClient();
+    supabaseRef.current = supabase;
 
-    const detachWebRtc = attachSocketHandlers(socket);
-
-    socket.on("connect", () => setSocketConnected(true));
-    socket.on("disconnect", () => setSocketConnected(false));
-
-    socket.on("presence:list", (payload: { userIds: string[] }) => {
-      setOnlineUserIds(new Set(payload.userIds));
+    const inboxChannel = supabase.channel(`user:${user.id}`, {
+      config: { broadcast: { self: false } },
     });
 
-    socket.on(
-      "presence:change",
-      (payload: { userId: string; online: boolean }) => {
-        setOnlineUserIds((prev) => {
-          const next = new Set(prev);
-          if (payload.online) {
-            next.add(payload.userId);
-          } else {
-            next.delete(payload.userId);
-          }
-          return next;
-        });
-        if (!payload.online) {
-          setThreads((currentThreads) => {
-            const offlineThreadIds = currentThreads
-              .filter((t) => !t.isSelf && t.peerId === payload.userId)
-              .map((t) => t.id);
-            if (offlineThreadIds.length > 0) {
-              setTypingByThread((prev) => {
-                const updated = { ...prev };
-                for (const tid of offlineThreadIds) {
-                  updated[tid] = false;
-                }
-                return updated;
-              });
-            }
-            return currentThreads;
-          });
-        }
-      }
-    );
+    const presenceChannel = supabase.channel("hi:presence", {
+      config: { presence: { key: user.id } },
+    });
 
-    socket.on(
-      "chat:typing",
-      (payload: { conversationId: string; isTyping: boolean }) => {
+    inboxChannel.on(
+      "broadcast",
+      { event: "chat:typing" },
+      ({ payload: rawPayload }) => {
+        const payload = rawPayload as {
+          conversationId: string;
+          isTyping: boolean;
+        };
+        if (!payload?.conversationId) return;
+
         const existingTimer = typingExpiryTimersRef.current.get(
           payload.conversationId
         );
@@ -359,10 +362,15 @@ export function ChatWorkspace({
       }
     );
 
-    socket.on(
-      "chat:message-created",
-      (payload: { conversationId: string; message: SerializedMessage }) => {
-        const { conversationId, message } = payload;
+    inboxChannel.on(
+      "broadcast",
+      { event: "chat:message-created" },
+      ({ payload: rawPayload }) => {
+        const { conversationId, message } = rawPayload as {
+          conversationId: string;
+          message: SerializedMessage;
+        };
+        if (!conversationId || !message) return;
 
         if (message.sender === "them") {
           const timer = typingExpiryTimersRef.current.get(conversationId);
@@ -418,18 +426,22 @@ export function ChatWorkspace({
       }
     );
 
-    socket.on(
-      "chat:message-updated",
-      (payload: {
-        conversationId: string;
-        message: SerializedMessage;
-        preview?: {
-          lastMessageText: string;
-          lastMessageSenderIsMe: boolean;
-          lastMessageRead: boolean;
-          lastMessageTime: string;
+    inboxChannel.on(
+      "broadcast",
+      { event: "chat:message-updated" },
+      ({ payload: rawPayload }) => {
+        const payload = rawPayload as {
+          conversationId: string;
+          message: SerializedMessage;
+          preview?: {
+            lastMessageText: string;
+            lastMessageSenderIsMe: boolean;
+            lastMessageRead: boolean;
+            lastMessageTime: string;
+          };
         };
-      }) => {
+        if (!payload?.conversationId || !payload?.message) return;
+
         setMessagesByThread((prev) => ({
           ...prev,
           [payload.conversationId]: (prev[payload.conversationId] ?? []).map(
@@ -456,18 +468,22 @@ export function ChatWorkspace({
       }
     );
 
-    socket.on(
-      "chat:message-deleted-me",
-      (payload: {
-        conversationId: string;
-        messageId: string;
-        preview?: {
-          lastMessageText: string;
-          lastMessageSenderIsMe: boolean;
-          lastMessageRead: boolean;
-          lastMessageTime: string;
+    inboxChannel.on(
+      "broadcast",
+      { event: "chat:message-deleted-me" },
+      ({ payload: rawPayload }) => {
+        const payload = rawPayload as {
+          conversationId: string;
+          messageId: string;
+          preview?: {
+            lastMessageText: string;
+            lastMessageSenderIsMe: boolean;
+            lastMessageRead: boolean;
+            lastMessageTime: string;
+          };
         };
-      }) => {
+        if (!payload?.conversationId || !payload?.messageId) return;
+
         setMessagesByThread((prev) => ({
           ...prev,
           [payload.conversationId]: (prev[payload.conversationId] ?? []).filter(
@@ -494,29 +510,40 @@ export function ChatWorkspace({
       }
     );
 
-    socket.on("chat:messages-read", (payload: { conversationId: string }) => {
-      setMessagesByThread((prev) => ({
-        ...prev,
-        [payload.conversationId]: (prev[payload.conversationId] ?? []).map(
-          (m) => (m.sender === "me" ? { ...m, read: true } : m)
-        ),
-      }));
-      setThreads((prev) =>
-        prev.map((t) =>
-          t.id === payload.conversationId
-            ? { ...t, lastMessageRead: true }
-            : t
-        )
-      );
-    });
+    inboxChannel.on(
+      "broadcast",
+      { event: "chat:messages-read" },
+      ({ payload: rawPayload }) => {
+        const payload = rawPayload as { conversationId: string };
+        if (!payload?.conversationId) return;
 
-    socket.on(
-      "chat:pin-updated",
-      (payload: {
-        conversationId: string;
-        pinnedMessageId: string | null;
-        pinnedText: string | null;
-      }) => {
+        setMessagesByThread((prev) => ({
+          ...prev,
+          [payload.conversationId]: (prev[payload.conversationId] ?? []).map(
+            (m) => (m.sender === "me" ? { ...m, read: true } : m)
+          ),
+        }));
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === payload.conversationId
+              ? { ...t, lastMessageRead: true }
+              : t
+          )
+        );
+      }
+    );
+
+    inboxChannel.on(
+      "broadcast",
+      { event: "chat:pin-updated" },
+      ({ payload: rawPayload }) => {
+        const payload = rawPayload as {
+          conversationId: string;
+          pinnedMessageId: string | null;
+          pinnedText: string | null;
+        };
+        if (!payload?.conversationId) return;
+
         setThreads((prev) =>
           prev.map((t) =>
             t.id === payload.conversationId
@@ -531,17 +558,67 @@ export function ChatWorkspace({
       }
     );
 
+    for (const rtcEvent of [
+      "webrtc:offer",
+      "webrtc:answer",
+      "webrtc:ice-candidate",
+      "webrtc:reject",
+      "webrtc:unavailable",
+      "webrtc:hangup",
+    ] as const) {
+      inboxChannel.on("broadcast", { event: rtcEvent }, ({ payload }) => {
+        void webrtcSignalRef.current(rtcEvent, payload);
+      });
+    }
+
+    inboxChannel.subscribe((status) => {
+      setSocketConnected(status === "SUBSCRIBED");
+    });
+
+    presenceChannel.on("presence", { event: "sync" }, () => {
+      const state = presenceChannel.presenceState();
+      const nextOnline = new Set<string>(Object.keys(state));
+      nextOnline.add(user.id);
+      onlineUserIdsRef.current = nextOnline;
+      setOnlineUserIds(nextOnline);
+
+      setThreads((currentThreads) => {
+        const offlineThreadIds = currentThreads
+          .filter((t) => !t.isSelf && !nextOnline.has(t.peerId))
+          .map((t) => t.id);
+        if (offlineThreadIds.length > 0) {
+          setTypingByThread((prev) => {
+            const updated = { ...prev };
+            for (const tid of offlineThreadIds) {
+              updated[tid] = false;
+            }
+            return updated;
+          });
+        }
+        return currentThreads;
+      });
+    });
+
+    presenceChannel.subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        void presenceChannel.track({
+          userId: user.id,
+          onlineAt: new Date().toISOString(),
+        });
+      }
+    });
+
     const expiryTimers = typingExpiryTimersRef.current;
     return () => {
       for (const timer of expiryTimers.values()) {
         clearTimeout(timer);
       }
       expiryTimers.clear();
-      detachWebRtc();
-      socket.disconnect();
-      socketRef.current = null;
+      void supabase.removeChannel(inboxChannel);
+      void supabase.removeChannel(presenceChannel);
+      supabaseRef.current = null;
     };
-  }, [attachSocketHandlers, loadMessages, refreshThreads]);
+  }, [loadMessages, refreshThreads, user.id]);
 
   useEffect(() => {
     if (socketConnected) return;
@@ -586,11 +663,7 @@ export function ChatWorkspace({
 
   const emitTyping = useCallback(
     (isTyping: boolean, targetThread = activeThread) => {
-      if (
-        !targetThread ||
-        targetThread.isSelf ||
-        !socketRef.current?.connected
-      ) {
+      if (!targetThread || targetThread.isSelf || !supabaseRef.current) {
         return;
       }
       if (isTyping) {
@@ -602,13 +675,18 @@ export function ChatWorkspace({
       } else {
         lastTypingEmitRef.current = 0;
       }
-      socketRef.current.emit("chat:typing", {
-        conversationId: targetThread.id,
-        toUserId: targetThread.peerId,
-        isTyping,
-      });
+      void sendUserBroadcast(
+        supabaseRef.current,
+        targetThread.peerId,
+        "chat:typing",
+        {
+          conversationId: targetThread.id,
+          fromUserId: user.id,
+          isTyping,
+        }
+      );
     },
-    [activeThread]
+    [activeThread, user.id]
   );
 
   function handleDraftChange(value: string) {
@@ -829,19 +907,21 @@ export function ChatWorkspace({
     setSendError(null);
 
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      if (kindOverride) formData.append("kind", kindOverride);
-      if (typeof durationSeconds === "number") {
-        formData.append("duration", String(Math.max(1, Math.round(durationSeconds))));
-      }
-
       const uploadRes = await fetch("/api/chat/upload", {
         method: "POST",
-        body: formData,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fileName: file.name,
+          mimeType: file.type,
+          fileSize: file.size,
+          kind: kindOverride,
+          duration: durationSeconds,
+        }),
       });
 
       const uploaded = (await uploadRes.json().catch(() => ({}))) as {
+        path?: string;
+        token?: string;
         url?: string;
         type?: string;
         label?: string;
@@ -849,8 +929,26 @@ export function ChatWorkspace({
         error?: string;
       };
 
-      if (!uploadRes.ok || !uploaded.url || !uploaded.type) {
-        throw new Error(uploaded.error || "Failed to upload media.");
+      if (
+        !uploadRes.ok ||
+        !uploaded.url ||
+        !uploaded.type ||
+        !uploaded.path ||
+        !uploaded.token
+      ) {
+        throw new Error(uploaded.error || "Failed to initialize media upload.");
+      }
+
+      const supabase = supabaseRef.current ?? createSupabaseBrowserClient();
+      const { error: storageErr } = await supabase.storage
+        .from("chat-media")
+        .uploadToSignedUrl(uploaded.path, uploaded.token, file, {
+          contentType:
+            file.type.split(";")[0].trim() || "application/octet-stream",
+        });
+
+      if (storageErr) {
+        throw new Error(storageErr.message || "Failed to upload media file.");
       }
 
       setSending(false);
@@ -1621,8 +1719,8 @@ export function ChatWorkspace({
           <span
             title={
               socketConnected
-                ? "Socket.IO Live Connected"
-                : "Reconnecting Socket.IO..."
+                ? "Supabase Realtime Connected"
+                : "Reconnecting Realtime..."
             }
             className={`h-2.5 w-2.5 rounded-full ${
               socketConnected ? "bg-emerald-400" : "bg-amber-300"

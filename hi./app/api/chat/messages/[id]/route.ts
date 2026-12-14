@@ -1,5 +1,3 @@
-import { unlink } from "node:fs/promises";
-import path from "node:path";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { handleAuthRouteError } from "@/lib/auth/http";
@@ -11,19 +9,7 @@ import {
   serializeMessage,
 } from "@/lib/chat/server";
 import { emitToUser } from "@/lib/chat/realtime";
-
-const UPLOAD_DIR = path.join(process.cwd(), "uploads", "chat");
-
-async function removeUploadedMediaFile(attachmentUrl: string | null) {
-  if (!attachmentUrl || !attachmentUrl.startsWith("/api/chat/media/")) {
-    return;
-  }
-  const filename = attachmentUrl.slice("/api/chat/media/".length);
-  if (!/^[a-zA-Z0-9_-]+\.[a-zA-Z0-9]{1,8}$/.test(filename)) {
-    return;
-  }
-  await unlink(path.join(UPLOAD_DIR, filename)).catch(() => {});
-}
+import { removeMediaObject } from "@/lib/chat/storage";
 
 export async function PATCH(
   request: Request,
@@ -118,11 +104,13 @@ export async function PATCH(
       currentUser.id
     );
 
-    emitToUser(currentUser.id, "chat:message-updated", {
-      conversationId: existing.conversationId,
-      message: senderPayload,
-      preview: senderPreview,
-    });
+    const broadcasts: Promise<void>[] = [
+      emitToUser(currentUser.id, "chat:message-updated", {
+        conversationId: existing.conversationId,
+        message: senderPayload,
+        preview: senderPreview,
+      }),
+    ];
 
     const peerId =
       conv.userAId === currentUser.id ? conv.userBId : conv.userAId;
@@ -131,12 +119,16 @@ export async function PATCH(
         existing.conversationId,
         peerId
       );
-      emitToUser(peerId, "chat:message-updated", {
-        conversationId: existing.conversationId,
-        message: serializeMessage(updated, peerId),
-        preview: peerPreview,
-      });
+      broadcasts.push(
+        emitToUser(peerId, "chat:message-updated", {
+          conversationId: existing.conversationId,
+          message: serializeMessage(updated, peerId),
+          preview: peerPreview,
+        })
+      );
     }
+
+    await Promise.all(broadcasts);
 
     return NextResponse.json({
       message: senderPayload,
@@ -199,7 +191,7 @@ export async function DELETE(
         currentUser.id
       );
 
-      emitToUser(currentUser.id, "chat:message-deleted-me", {
+      await emitToUser(currentUser.id, "chat:message-deleted-me", {
         conversationId: existing.conversationId,
         messageId,
         preview,
@@ -220,7 +212,7 @@ export async function DELETE(
       );
     }
 
-    await removeUploadedMediaFile(existing.attachmentUrl);
+    await removeMediaObject(existing.attachmentUrl);
 
     const wasPinned = conv.pinnedMessageId === messageId;
 
@@ -264,17 +256,21 @@ export async function DELETE(
       currentUser.id
     );
 
-    emitToUser(currentUser.id, "chat:message-updated", {
-      conversationId: existing.conversationId,
-      message: senderPayload,
-      preview: senderPreview,
-    });
-    if (wasPinned) {
-      emitToUser(currentUser.id, "chat:pin-updated", {
+    const broadcasts: Promise<void>[] = [
+      emitToUser(currentUser.id, "chat:message-updated", {
         conversationId: existing.conversationId,
-        pinnedMessageId: null,
-        pinnedText: null,
-      });
+        message: senderPayload,
+        preview: senderPreview,
+      }),
+    ];
+    if (wasPinned) {
+      broadcasts.push(
+        emitToUser(currentUser.id, "chat:pin-updated", {
+          conversationId: existing.conversationId,
+          pinnedMessageId: null,
+          pinnedText: null,
+        })
+      );
     }
 
     const peerId =
@@ -284,19 +280,25 @@ export async function DELETE(
         existing.conversationId,
         peerId
       );
-      emitToUser(peerId, "chat:message-updated", {
-        conversationId: existing.conversationId,
-        message: serializeMessage(updated, peerId),
-        preview: peerPreview,
-      });
-      if (wasPinned) {
-        emitToUser(peerId, "chat:pin-updated", {
+      broadcasts.push(
+        emitToUser(peerId, "chat:message-updated", {
           conversationId: existing.conversationId,
-          pinnedMessageId: null,
-          pinnedText: null,
-        });
+          message: serializeMessage(updated, peerId),
+          preview: peerPreview,
+        })
+      );
+      if (wasPinned) {
+        broadcasts.push(
+          emitToUser(peerId, "chat:pin-updated", {
+            conversationId: existing.conversationId,
+            pinnedMessageId: null,
+            pinnedText: null,
+          })
+        );
       }
     }
+
+    await Promise.all(broadcasts);
 
     return NextResponse.json({
       scope: "everyone",

@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Socket } from "socket.io-client";
 import type { AuthUser } from "@/components/auth-portal";
 
 export type CallType = "audio" | "video";
@@ -17,7 +16,6 @@ export interface CallPeerInfo {
 
 interface IncomingOfferPayload {
   fromUserId: string;
-  fromSocketId: string;
   conversationId: string;
   callType: CallType;
   offer: RTCSessionDescriptionInit;
@@ -35,10 +33,23 @@ const RTC_CONFIG: RTCConfiguration = {
   ],
 };
 
-export function useWebRtcCall(
-  socketRef: React.MutableRefObject<Socket | null>,
-  currentUser: AuthUser
-) {
+interface UseWebRtcCallOptions {
+  currentUser: AuthUser;
+  isRealtimeConnected: boolean;
+  isPeerOnline: (userId: string) => boolean;
+  sendSignal: (
+    targetUserId: string,
+    event: string,
+    payload: Record<string, unknown>
+  ) => Promise<void>;
+}
+
+export function useWebRtcCall({
+  currentUser,
+  isRealtimeConnected,
+  isPeerOnline,
+  sendSignal,
+}: UseWebRtcCallOptions) {
   const [status, setStatus] = useState<CallStatus>("idle");
   const [callType, setCallType] = useState<CallType>("audio");
   const [peer, setPeer] = useState<CallPeerInfo | null>(null);
@@ -53,7 +64,6 @@ export function useWebRtcCall(
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const incomingOfferRef = useRef<IncomingOfferPayload | null>(null);
-  const remoteSocketIdRef = useRef<string | null>(null);
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const peerRef = useRef<CallPeerInfo | null>(null);
 
@@ -72,7 +82,6 @@ export function useWebRtcCall(
     }
 
     incomingOfferRef.current = null;
-    remoteSocketIdRef.current = null;
     pendingCandidatesRef.current = [];
     peerRef.current = null;
 
@@ -132,10 +141,9 @@ export function useWebRtcCall(
       };
 
       pc.onicecandidate = (event) => {
-        if (!event.candidate || !socketRef.current) return;
-        socketRef.current.emit("webrtc:ice-candidate", {
-          toUserId: targetUserId,
-          toSocketId: remoteSocketIdRef.current ?? undefined,
+        if (!event.candidate) return;
+        void sendSignal(targetUserId, "webrtc:ice-candidate", {
+          fromUserId: currentUser.id,
           candidate: event.candidate.toJSON(),
         });
       };
@@ -152,104 +160,107 @@ export function useWebRtcCall(
 
       return pc;
     },
-    [cleanupMediaAndPc, socketRef]
+    [cleanupMediaAndPc, currentUser.id, sendSignal]
   );
 
-  const attachSocketHandlers = useCallback(
-    (socket: Socket) => {
-      const onOffer = (payload: IncomingOfferPayload) => {
+  const handleSignalEvent = useCallback(
+    async (eventName: string, rawPayload: unknown) => {
+      const payload = (rawPayload ?? {}) as Record<string, unknown>;
+
+      if (eventName === "webrtc:offer") {
+        const offerPayload = payload as unknown as IncomingOfferPayload;
+        if (!offerPayload?.fromUserId || !offerPayload?.offer) return;
+
         if (pcRef.current) {
-          socket.emit("webrtc:reject", {
-            toUserId: payload.fromUserId,
-            toSocketId: payload.fromSocketId,
+          void sendSignal(offerPayload.fromUserId, "webrtc:reject", {
+            fromUserId: currentUser.id,
             reason: "User is busy on another call",
           });
           return;
         }
-        incomingOfferRef.current = payload;
-        remoteSocketIdRef.current = payload.fromSocketId;
+
+        incomingOfferRef.current = offerPayload;
         const callerPeer: CallPeerInfo = {
-          id: payload.caller.id,
-          name: payload.caller.name,
-          handle: payload.caller.handle,
-          initials: payload.caller.initials,
-          conversationId: payload.conversationId,
+          id: offerPayload.caller.id,
+          name: offerPayload.caller.name,
+          handle: offerPayload.caller.handle,
+          initials: offerPayload.caller.initials,
+          conversationId: offerPayload.conversationId,
         };
         peerRef.current = callerPeer;
         setPeer(callerPeer);
-        setCallType(payload.callType);
+        setCallType(offerPayload.callType === "video" ? "video" : "audio");
         setCallError(null);
         setStatus("incoming");
-      };
+        return;
+      }
 
-      const onAnswer = async (payload: {
-        fromSocketId: string;
-        answer: RTCSessionDescriptionInit;
-      }) => {
+      if (eventName === "webrtc:answer") {
         const pc = pcRef.current;
-        if (!pc) return;
-        remoteSocketIdRef.current = payload.fromSocketId;
-        await pc.setRemoteDescription(new RTCSessionDescription(payload.answer));
+        const answer = payload.answer as RTCSessionDescriptionInit | undefined;
+        if (!pc || !answer) return;
+        await pc.setRemoteDescription(new RTCSessionDescription(answer));
         await flushCandidates(pc);
         setStatus("connected");
-      };
+        return;
+      }
 
-      const onIceCandidate = async (payload: {
-        candidate: RTCIceCandidateInit;
-      }) => {
+      if (eventName === "webrtc:ice-candidate") {
+        const candidate = payload.candidate as RTCIceCandidateInit | undefined;
+        if (!candidate) return;
         const pc = pcRef.current;
         if (!pc || !pc.remoteDescription) {
-          pendingCandidatesRef.current.push(payload.candidate);
+          pendingCandidatesRef.current.push(candidate);
           return;
         }
         try {
-          await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
+          await pc.addIceCandidate(new RTCIceCandidate(candidate));
         } catch {
           // Ignore invalid candidate.
         }
-      };
+        return;
+      }
 
-      const onReject = (payload: { reason?: string }) => {
-        setCallError(payload.reason || "Call declined.");
+      if (eventName === "webrtc:reject") {
+        setCallError(
+          typeof payload.reason === "string" && payload.reason
+            ? payload.reason
+            : "Call declined."
+        );
         cleanupMediaAndPc();
-      };
+        return;
+      }
 
-      const onUnavailable = (payload: { reason?: string }) => {
-        setCallError(payload.reason || "User is unavailable.");
+      if (eventName === "webrtc:unavailable") {
+        setCallError(
+          typeof payload.reason === "string" && payload.reason
+            ? payload.reason
+            : "User is unavailable."
+        );
         cleanupMediaAndPc();
-      };
+        return;
+      }
 
-      const onHangup = () => {
+      if (eventName === "webrtc:hangup") {
         cleanupMediaAndPc();
-      };
-
-      socket.on("webrtc:offer", onOffer);
-      socket.on("webrtc:answer", onAnswer);
-      socket.on("webrtc:ice-candidate", onIceCandidate);
-      socket.on("webrtc:reject", onReject);
-      socket.on("webrtc:unavailable", onUnavailable);
-      socket.on("webrtc:hangup", onHangup);
-
-      return () => {
-        socket.off("webrtc:offer", onOffer);
-        socket.off("webrtc:answer", onAnswer);
-        socket.off("webrtc:ice-candidate", onIceCandidate);
-        socket.off("webrtc:reject", onReject);
-        socket.off("webrtc:unavailable", onUnavailable);
-        socket.off("webrtc:hangup", onHangup);
-      };
+      }
     },
-    [cleanupMediaAndPc, flushCandidates]
+    [cleanupMediaAndPc, currentUser.id, flushCandidates, sendSignal]
   );
 
   const startCall = useCallback(
     async (targetPeer: CallPeerInfo, type: CallType) => {
       setCallError(null);
 
-      if (!socketRef.current?.connected) {
+      if (!isRealtimeConnected) {
         setCallError(
-          "Real-time socket is not connected. Start the app with `npm run dev` (Socket.IO server)."
+          "Supabase Realtime is connecting. Please try again in a moment."
         );
+        return;
+      }
+
+      if (!isPeerOnline(targetPeer.id)) {
+        setCallError("User is currently offline on H!.");
         return;
       }
 
@@ -274,8 +285,8 @@ export function useWebRtcCall(
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
 
-        socketRef.current.emit("webrtc:offer", {
-          toUserId: targetPeer.id,
+        await sendSignal(targetPeer.id, "webrtc:offer", {
+          fromUserId: currentUser.id,
           conversationId: targetPeer.conversationId,
           callType: type,
           offer,
@@ -297,12 +308,19 @@ export function useWebRtcCall(
         );
       }
     },
-    [cleanupMediaAndPc, createPeerConnection, currentUser, socketRef]
+    [
+      cleanupMediaAndPc,
+      createPeerConnection,
+      currentUser,
+      isPeerOnline,
+      isRealtimeConnected,
+      sendSignal,
+    ]
   );
 
   const acceptCall = useCallback(async () => {
     const incoming = incomingOfferRef.current;
-    if (!incoming || !socketRef.current) return;
+    if (!incoming) return;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -319,18 +337,16 @@ export function useWebRtcCall(
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
 
-      socketRef.current.emit("webrtc:answer", {
-        toUserId: incoming.fromUserId,
-        toSocketId: incoming.fromSocketId,
+      await sendSignal(incoming.fromUserId, "webrtc:answer", {
+        fromUserId: currentUser.id,
         conversationId: incoming.conversationId,
         answer,
       });
 
       setStatus("connected");
     } catch (err) {
-      socketRef.current?.emit("webrtc:reject", {
-        toUserId: incoming.fromUserId,
-        toSocketId: incoming.fromSocketId,
+      await sendSignal(incoming.fromUserId, "webrtc:reject", {
+        fromUserId: currentUser.id,
         reason: "Could not access media devices",
       });
       cleanupMediaAndPc();
@@ -340,30 +356,35 @@ export function useWebRtcCall(
           : "Could not access microphone or camera."
       );
     }
-  }, [cleanupMediaAndPc, createPeerConnection, flushCandidates, socketRef]);
+  }, [
+    cleanupMediaAndPc,
+    createPeerConnection,
+    currentUser.id,
+    flushCandidates,
+    sendSignal,
+  ]);
 
   const declineCall = useCallback(() => {
     const incoming = incomingOfferRef.current;
-    if (incoming && socketRef.current) {
-      socketRef.current.emit("webrtc:reject", {
-        toUserId: incoming.fromUserId,
-        toSocketId: incoming.fromSocketId,
+    if (incoming) {
+      void sendSignal(incoming.fromUserId, "webrtc:reject", {
+        fromUserId: currentUser.id,
         reason: "Call declined",
       });
     }
     cleanupMediaAndPc();
-  }, [cleanupMediaAndPc, socketRef]);
+  }, [cleanupMediaAndPc, currentUser.id, sendSignal]);
 
   const endCall = useCallback(() => {
     const activePeer = peerRef.current;
-    if (activePeer && socketRef.current) {
-      socketRef.current.emit("webrtc:hangup", {
-        toUserId: activePeer.id,
+    if (activePeer) {
+      void sendSignal(activePeer.id, "webrtc:hangup", {
+        fromUserId: currentUser.id,
         conversationId: activePeer.conversationId,
       });
     }
     cleanupMediaAndPc();
-  }, [cleanupMediaAndPc, socketRef]);
+  }, [cleanupMediaAndPc, currentUser.id, sendSignal]);
 
   const toggleMic = useCallback(() => {
     if (!localStreamRef.current) return;
@@ -394,7 +415,7 @@ export function useWebRtcCall(
     elapsedSeconds,
     localStream,
     remoteStream,
-    attachSocketHandlers,
+    handleSignalEvent,
     startCall,
     acceptCall,
     declineCall,

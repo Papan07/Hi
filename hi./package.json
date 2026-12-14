@@ -3,10 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "node server.mjs",
-    "dev:next": "next dev",
+    "dev": "next dev",
+    "dev:socket": "node server.mjs",
     "build": "prisma generate && next build",
-    "start": "NODE_ENV=production node server.mjs",
+    "start": "next start",
     "lint": "eslint",
     "postinstall": "prisma generate"
   },

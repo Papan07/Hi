@@ -76,19 +76,25 @@ export async function PATCH(
     });
 
     const senderPayload = serializeMessage(updated, currentUser.id);
-    emitToUser(currentUser.id, "chat:message-updated", {
-      conversationId: existing.conversationId,
-      message: senderPayload,
-    });
+    const broadcasts: Promise<void>[] = [
+      emitToUser(currentUser.id, "chat:message-updated", {
+        conversationId: existing.conversationId,
+        message: senderPayload,
+      }),
+    ];
 
     const peerId =
       conv.userAId === currentUser.id ? conv.userBId : conv.userAId;
     if (peerId !== currentUser.id) {
-      emitToUser(peerId, "chat:message-updated", {
-        conversationId: existing.conversationId,
-        message: serializeMessage(updated, peerId),
-      });
+      broadcasts.push(
+        emitToUser(peerId, "chat:message-updated", {
+          conversationId: existing.conversationId,
+          message: serializeMessage(updated, peerId),
+        })
+      );
     }
+
+    await Promise.all(broadcasts);
 
     return NextResponse.json({
       message: senderPayload,

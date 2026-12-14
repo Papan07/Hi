@@ -417,7 +417,7 @@ export async function getConversationMessages(
     const peerId =
       conv.userAId === currentUserId ? conv.userBId : conv.userAId;
     if (peerId !== currentUserId) {
-      emitToUser(peerId, "chat:messages-read", {
+      await emitToUser(peerId, "chat:messages-read", {
         conversationId,
         readerId: currentUserId,
       });

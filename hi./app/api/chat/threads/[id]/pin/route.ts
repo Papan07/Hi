@@ -50,12 +50,15 @@ export async function PATCH(
       pinnedMessageId: messageId,
       pinnedText,
     };
-    emitToUser(currentUser.id, "chat:pin-updated", pinPayload);
+    const broadcasts: Promise<void>[] = [
+      emitToUser(currentUser.id, "chat:pin-updated", pinPayload),
+    ];
     const peerId =
       conv.userAId === currentUser.id ? conv.userBId : conv.userAId;
     if (peerId !== currentUser.id) {
-      emitToUser(peerId, "chat:pin-updated", pinPayload);
+      broadcasts.push(emitToUser(peerId, "chat:pin-updated", pinPayload));
     }
+    await Promise.all(broadcasts);
 
     return NextResponse.json({
       ok: true,

@@ -1,13 +1,15 @@
 import crypto from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { handleAuthRouteError } from "@/lib/auth/http";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getCurrentUser } from "@/lib/auth/session";
+import {
+  createSignedMediaUpload,
+  uploadBufferToMediaBucket,
+} from "@/lib/chat/storage";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
-const UPLOAD_DIR = path.join(process.cwd(), "uploads", "chat");
 
 export type ChatAttachmentKind = "image" | "video" | "audio" | "file";
 
@@ -37,7 +39,6 @@ function inferAttachmentKind(mime: string, ext: string): ChatAttachmentKind {
     return "image";
   }
   if (mime.startsWith("video/") || /^(mp4|webm|mov|m4v)$/i.test(ext)) {
-    // Disambiguate audio/webm from video/webm using mime first.
     if (mime.startsWith("audio/")) return "audio";
     return "video";
   }
@@ -59,6 +60,29 @@ function resolveExtension(fileName: string, mimeType: string): string {
   return "bin";
 }
 
+function normalizeKind(
+  kindOverride: unknown,
+  mimeType: string,
+  ext: string
+): ChatAttachmentKind {
+  if (
+    kindOverride === "audio" ||
+    kindOverride === "image" ||
+    kindOverride === "video" ||
+    kindOverride === "file"
+  ) {
+    return kindOverride;
+  }
+  return inferAttachmentKind(mimeType.toLowerCase(), ext);
+}
+
+function defaultLabelForKind(kind: ChatAttachmentKind, ext: string): string {
+  if (kind === "audio") return `voice-note.${ext}`;
+  if (kind === "image") return `photo.${ext}`;
+  if (kind === "video") return `video.${ext}`;
+  return `attachment.${ext}`;
+}
+
 export async function POST(request: Request) {
   try {
     const currentUser = await getCurrentUser();
@@ -66,6 +90,60 @@ export async function POST(request: Request) {
       throw new AuthFlowError("Authentication required.", 401);
     }
 
+    const contentType = request.headers.get("content-type") || "";
+
+    // Signed upload URL flow (bypasses Vercel 4.5 MB serverless body limit)
+    if (contentType.includes("application/json")) {
+      const body = (await request.json().catch(() => null)) as {
+        fileName?: unknown;
+        mimeType?: unknown;
+        fileSize?: unknown;
+        kind?: unknown;
+        duration?: unknown;
+      } | null;
+
+      const rawName = typeof body?.fileName === "string" ? body.fileName : "";
+      const rawMime = typeof body?.mimeType === "string" ? body.mimeType : "";
+      const fileSize =
+        typeof body?.fileSize === "number" && Number.isFinite(body.fileSize)
+          ? body.fileSize
+          : 0;
+
+      if (fileSize <= 0) {
+        throw new AuthFlowError("Uploaded file is empty.", 400);
+      }
+      if (fileSize > MAX_UPLOAD_BYTES) {
+        throw new AuthFlowError("File is too large (maximum 25 MB).", 400);
+      }
+
+      const parsedDuration =
+        typeof body?.duration === "number" && Number.isFinite(body.duration)
+          ? Math.min(3600, Math.max(0, Math.round(body.duration)))
+          : null;
+
+      const ext = resolveExtension(rawName, rawMime);
+      const kind = normalizeKind(body?.kind, rawMime, ext);
+      const safeFilename = `${crypto.randomUUID()}.${ext}`;
+      const signed = await createSignedMediaUpload(safeFilename);
+      const label = (rawName || defaultLabelForKind(kind, ext))
+        .trim()
+        .slice(0, 120);
+
+      return NextResponse.json(
+        {
+          signedUrl: signed.signedUrl,
+          token: signed.token,
+          path: signed.path,
+          url: `/api/chat/media/${safeFilename}`,
+          type: kind,
+          label,
+          duration: parsedDuration,
+        },
+        { status: 201 }
+      );
+    }
+
+    // Multipart fallback for small files
     const formData = await request.formData();
     const fileEntry = formData.get("file");
 
@@ -87,36 +165,18 @@ export async function POST(request: Request) {
         ? Math.min(3600, Math.max(0, Number.parseInt(durationRaw.trim(), 10)))
         : null;
 
-    const kindOverrideRaw = formData.get("kind");
     const ext = resolveExtension(fileEntry.name || "", fileEntry.type || "");
-    const inferredKind = inferAttachmentKind(
-      (fileEntry.type || "").toLowerCase(),
-      ext
-    );
-    const kind: ChatAttachmentKind =
-      kindOverrideRaw === "audio" ||
-      kindOverrideRaw === "image" ||
-      kindOverrideRaw === "video" ||
-      kindOverrideRaw === "file"
-        ? kindOverrideRaw
-        : inferredKind;
-
+    const kind = normalizeKind(formData.get("kind"), fileEntry.type || "", ext);
     const safeFilename = `${crypto.randomUUID()}.${ext}`;
-    await mkdir(UPLOAD_DIR, { recursive: true });
-
     const buffer = Buffer.from(await fileEntry.arrayBuffer());
-    await writeFile(path.join(UPLOAD_DIR, safeFilename), buffer);
+    const mime =
+      fileEntry.type.split(";")[0].trim() || "application/octet-stream";
 
-    const fallbackName =
-      kind === "audio"
-        ? "voice-note.webm"
-        : kind === "image"
-          ? `photo.${ext}`
-          : kind === "video"
-            ? `video.${ext}`
-            : `attachment.${ext}`;
+    await uploadBufferToMediaBucket(safeFilename, buffer, mime);
 
-    const label = (fileEntry.name || fallbackName).trim().slice(0, 120);
+    const label = (fileEntry.name || defaultLabelForKind(kind, ext))
+      .trim()
+      .slice(0, 120);
 
     return NextResponse.json(
       {

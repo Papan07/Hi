@@ -6,8 +6,9 @@ import { NextResponse } from "next/server";
 import { handleAuthRouteError } from "@/lib/auth/http";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getCurrentUser } from "@/lib/auth/session";
+import { createSignedMediaReadUrl } from "@/lib/chat/storage";
 
-const UPLOAD_DIR = path.join(process.cwd(), "uploads", "chat");
+const LOCAL_UPLOAD_DIR = path.join(process.cwd(), "uploads", "chat");
 
 const EXT_TO_MIME: Record<string, string> = {
   jpg: "image/jpeg",
@@ -44,7 +45,19 @@ export async function GET(
       return NextResponse.json({ error: "Invalid file name." }, { status: 400 });
     }
 
-    const fullPath = path.join(UPLOAD_DIR, filename);
+    // Prefer Supabase Storage CDN signed URL (works on Vercel + full Range playback).
+    const signedUrl = await createSignedMediaReadUrl(filename).catch(() => null);
+    if (signedUrl) {
+      return NextResponse.redirect(signedUrl, {
+        status: 307,
+        headers: {
+          "Cache-Control": "private, max-age=300",
+        },
+      });
+    }
+
+    // Fallback for any pre-migration files on local disk.
+    const fullPath = path.join(LOCAL_UPLOAD_DIR, filename);
     const fileStats = await stat(fullPath).catch(() => null);
     if (!fileStats || !fileStats.isFile()) {
       return NextResponse.json({ error: "Media not found." }, { status: 404 });
