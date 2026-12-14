@@ -1,0 +1,427 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+export interface ChatThemePreset {
+  id: string;
+  name: string;
+  mode?: "dark" | "light";
+  swatch: string;
+  background: string;
+}
+
+export const CHAT_THEMES: ChatThemePreset[] = [
+  {
+    id: "default",
+    name: "Match App Theme",
+    swatch: "from-[#E9A87B] via-[#78244C] to-[#F5F2FC]",
+    background: "",
+  },
+  {
+    id: "amber-plum",
+    name: "Amber & Plum",
+    mode: "dark",
+    swatch: "from-[#E9A87B] via-[#78244C] to-[#121013]",
+    background:
+      "radial-gradient(circle at 75% 42%, rgba(233,168,123,0.34), rgba(120,36,76,0.28) 46%, #121013 84%)",
+  },
+  {
+    id: "midnight-plum",
+    name: "Midnight Plum",
+    mode: "dark",
+    swatch: "from-[#9E325B] via-[#5A1C46] to-[#121013]",
+    background:
+      "radial-gradient(circle at 72% 35%, rgba(158,50,91,0.42), rgba(74,19,56,0.34) 48%, #121013 84%)",
+  },
+  {
+    id: "peach-dusk",
+    name: "Peach Dusk",
+    mode: "dark",
+    swatch: "from-[#FCE6CF] via-[#D66870] to-[#1A1316]",
+    background:
+      "radial-gradient(circle at 70% 38%, rgba(252,230,207,0.32), rgba(214,104,112,0.26) 45%, #121013 84%)",
+  },
+  {
+    id: "emerald-night",
+    name: "Emerald Night",
+    mode: "dark",
+    swatch: "from-[#34D399] via-[#115E59] to-[#0F1413]",
+    background:
+      "radial-gradient(circle at 75% 40%, rgba(52,211,153,0.24), rgba(17,94,89,0.3) 48%, #101312 84%)",
+  },
+  {
+    id: "ocean-velvet",
+    name: "Ocean Velvet",
+    mode: "dark",
+    swatch: "from-[#60A5FA] via-[#312E81] to-[#101116]",
+    background:
+      "radial-gradient(circle at 74% 38%, rgba(96,165,250,0.28), rgba(49,46,129,0.32) 48%, #101116 84%)",
+  },
+  {
+    id: "daylight-sky",
+    name: "Daylight Sky (Light)",
+    mode: "light",
+    swatch: "from-[#FFFFFF] via-[#BFDBFE] to-[#93C5FD]",
+    background:
+      "radial-gradient(circle at 74% 38%, rgba(147,197,253,0.45), rgba(219,234,254,0.45) 48%, #F8FAFC 86%)",
+  },
+  {
+    id: "sakura-cream",
+    name: "Sakura Cream (Light)",
+    mode: "light",
+    swatch: "from-[#FFF1F2] via-[#FECDD3] to-[#FDA4AF]",
+    background:
+      "radial-gradient(circle at 74% 38%, rgba(253,164,175,0.38), rgba(254,226,226,0.4) 48%, #FFFBF7 86%)",
+  },
+];
+
+interface ChatInsideMenuProps {
+  contactName: string;
+  isMuted: boolean;
+  isBlocked: boolean;
+  activeThemeId: string;
+  onViewContact: () => void;
+  onToggleMute: () => void;
+  onToggleBlock: () => void;
+  onSelectTheme: (themeId: string) => void;
+  onReportSubmit: (reason: string) => void;
+}
+
+const REPORT_REASONS = [
+  "Spam or unwanted messages",
+  "Harassment or abuse",
+  "Fake account or impersonation",
+  "Inappropriate content",
+] as const;
+
+export function ChatInsideMenu({
+  contactName,
+  isMuted,
+  isBlocked,
+  activeThemeId,
+  onViewContact,
+  onToggleMute,
+  onToggleBlock,
+  onSelectTheme,
+  onReportSubmit,
+}: ChatInsideMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [modal, setModal] = useState<"theme" | "report" | null>(null);
+  const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
+
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    if (menuOpen) {
+      document.addEventListener("mousedown", handleOutsideClick);
+    }
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [menuOpen]);
+
+  return (
+    <>
+      <div ref={menuRef} className="relative">
+        <button
+          type="button"
+          onClick={() => setMenuOpen((prev) => !prev)}
+          aria-label="Conversation options"
+          aria-expanded={menuOpen}
+          className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className="h-5 w-5"
+            fill="currentColor"
+          >
+            <circle cx="12" cy="5.5" r="1.75" />
+            <circle cx="12" cy="12" r="1.75" />
+            <circle cx="12" cy="18.5" r="1.75" />
+          </svg>
+        </button>
+
+        {menuOpen && (
+          <div className="auth-fade-up absolute top-11 right-0 z-50 w-56 overflow-hidden rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg)] p-1.5 text-sm text-[var(--chat-text)] shadow-[0_20px_50px_rgba(0,0,0,0.35)] backdrop-blur-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onViewContact();
+              }}
+              className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-4 w-4 text-[var(--chat-accent-soft)]"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="8" r="4" />
+                <path d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6" />
+              </svg>
+              <span className="font-medium">View contact</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onToggleMute();
+              }}
+              className="flex w-full items-center justify-between rounded-2xl px-3 py-2.5 text-left text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+            >
+              <span className="flex items-center gap-3">
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 text-[var(--chat-accent-soft)]"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  {isMuted ? (
+                    <>
+                      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                      <path d="M18.63 13A17.89 17.89 0 0 1 18 8" />
+                      <path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14" />
+                      <path d="M18 8a6 6 0 0 0-9.33-5" />
+                      <line x1="1" y1="1" x2="23" y2="23" />
+                    </>
+                  ) : (
+                    <>
+                      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                    </>
+                  )}
+                </svg>
+                <span className="font-medium">
+                  {isMuted ? "Unmute notifications" : "Mute notification"}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                setModal("theme");
+              }}
+              className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-4 w-4 text-[var(--chat-accent-soft)]"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="13.5" cy="6.5" r="0.5" fill="currentColor" />
+                <circle cx="17.5" cy="10.5" r="0.5" fill="currentColor" />
+                <circle cx="8.5" cy="7.5" r="0.5" fill="currentColor" />
+                <circle cx="6.5" cy="12.5" r="0.5" fill="currentColor" />
+                <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z" />
+              </svg>
+              <span className="font-medium">Chat theme</span>
+            </button>
+
+            <div className="my-1 border-t border-[var(--chat-border)]" />
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onToggleBlock();
+              }}
+              className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[#E5484D] transition hover:bg-red-500/15"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-4 w-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+              </svg>
+              <span className="font-semibold">
+                {isBlocked ? "Unblock" : "Block"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                setModal("report");
+              }}
+              className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[#E5484D] transition hover:bg-red-500/15"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-4 w-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+                <line x1="4" y1="22" x2="4" y2="15" />
+              </svg>
+              <span className="font-semibold">Report</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Chat Theme Picker Modal */}
+      {modal === "theme" && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm">
+          <div className="auth-fade-up flex max-h-[84dvh] w-full max-w-sm flex-col overflow-hidden rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-modal-bg)] p-6 text-[var(--chat-text)] shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-[var(--chat-text)]">
+                  Chat Theme
+                </h2>
+                <p className="text-xs text-[var(--chat-text-muted)]">
+                  Choose a wallpaper glow for {contactName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 overflow-y-auto pr-1">
+              {CHAT_THEMES.map((theme) => {
+                const selected = theme.id === activeThemeId;
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectTheme(theme.id);
+                      setModal(null);
+                    }}
+                    className={`flex items-center justify-between rounded-2xl border p-3 text-left transition ${
+                      selected
+                        ? "border-[var(--chat-accent-soft)] bg-[var(--chat-surface-strong)]"
+                        : "border-[var(--chat-border)] bg-[var(--chat-surface)] hover:bg-[var(--chat-surface-hover)]"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span
+                        className={`h-8 w-8 rounded-full bg-gradient-to-br ${theme.swatch} ring-2 ring-black/15`}
+                      />
+                      <span className="text-sm font-semibold text-[var(--chat-text)]">
+                        {theme.name}
+                      </span>
+                    </div>
+                    {selected && (
+                      <span className="rounded-full bg-[var(--chat-pill-bg)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--chat-pill-text)]">
+                        Active
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Report Modal */}
+      {modal === "report" && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onReportSubmit(reportReason);
+              setModal(null);
+            }}
+            className="auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-modal-bg)] p-6 text-[var(--chat-text)] shadow-2xl"
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-[var(--chat-text)]">
+                  Report {contactName}
+                </h2>
+                <p className="text-xs text-[var(--chat-text-muted)]">
+                  Select a reason for reporting this conversation
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {REPORT_REASONS.map((reason) => (
+                <label
+                  key={reason}
+                  className={`flex cursor-pointer items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-sm transition ${
+                    reportReason === reason
+                      ? "border-[var(--chat-accent-soft)] bg-[var(--chat-surface-strong)] text-[var(--chat-text)]"
+                      : "border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text-muted)]"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="reportReason"
+                    value={reason}
+                    checked={reportReason === reason}
+                    onChange={() => setReportReason(reason)}
+                    className="accent-[var(--chat-accent)]"
+                  />
+                  <span>{reason}</span>
+                </label>
+              ))}
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="rounded-full px-4 py-2 text-xs font-semibold text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-full bg-[#D93848] px-5 py-2 text-xs font-bold text-white hover:bg-[#B82837]"
+              >
+                Submit Report
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}

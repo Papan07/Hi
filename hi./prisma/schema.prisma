@@ -1,0 +1,95 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum OtpPurpose {
+  SIGNUP
+  LOGIN
+  RESET_PASSWORD
+}
+
+model User {
+  id              String    @id @default(cuid())
+  username        String?   @unique
+  email           String    @unique
+  name            String
+  phoneNumber     String    @map("phone_number")
+  passwordHash    String?   @map("password_hash")
+  statusNote      String?   @map("status_note")
+  emailVerifiedAt DateTime? @map("email_verified_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  conversationsAsA Conversation[] @relation("ConversationUserA")
+  conversationsAsB Conversation[] @relation("ConversationUserB")
+  sentMessages     Message[]
+
+  @@map("users")
+}
+
+model OtpCode {
+  id           String     @id @default(cuid())
+  email        String
+  purpose      OtpPurpose
+  codeHash     String     @map("code_hash")
+  name         String?
+  username     String?
+  phoneNumber  String?    @map("phone_number")
+  passwordHash String?    @map("password_hash")
+  attempts     Int        @default(0)
+  expiresAt    DateTime   @map("expires_at")
+  consumedAt   DateTime?  @map("consumed_at")
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  @@index([email, purpose, createdAt])
+  @@map("otp_codes")
+}
+
+model Conversation {
+  id              String   @id @default(cuid())
+  userAId         String   @map("user_a_id")
+  userBId         String   @map("user_b_id")
+  pinnedMessageId String?  @map("pinned_message_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  userA    User      @relation("ConversationUserA", fields: [userAId], references: [id], onDelete: Cascade)
+  userB    User      @relation("ConversationUserB", fields: [userBId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@unique([userAId, userBId])
+  @@index([userAId, updatedAt])
+  @@index([userBId, updatedAt])
+  @@map("conversations")
+}
+
+model Message {
+  id                   String    @id @default(cuid())
+  conversationId       String    @map("conversation_id")
+  senderId             String    @map("sender_id")
+  body                 String
+  replyToId            String?   @map("reply_to_id")
+  attachmentLabel      String?   @map("attachment_label")
+  attachmentType       String?   @map("attachment_type")
+  attachmentUrl        String?   @map("attachment_url")
+  attachmentDuration   Int?      @map("attachment_duration")
+  reactions            Json?
+  editedAt             DateTime? @map("edited_at")
+  deletedForEveryoneAt DateTime? @map("deleted_for_everyone_at")
+  deletedForUserIds    String[]  @default([]) @map("deleted_for_user_ids")
+  readAt               DateTime? @map("read_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  replyTo      Message?     @relation("MessageReply", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies      Message[]    @relation("MessageReply")
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
