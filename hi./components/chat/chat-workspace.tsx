@@ -24,6 +24,7 @@ import type { SettingsTab } from "@/components/chat/chat-settings-modal";
 import { ChatTopMenu } from "@/components/chat/chat-top-menu";
 import { AvatarContent } from "@/components/chat/user-avatar";
 import { HieeAiIcon } from "@/components/chat/hiee-ai-chat";
+import { KeepFocusButton } from "@/components/chat/keep-focus-button";
 import {
   DocumentAttachmentCard,
   type DocumentOpenPayload,
@@ -416,6 +417,7 @@ export function ChatWorkspace({
   const msgLongPressTimerRef = useRef<number | null>(null);
   const msgLongPressFiredRef = useRef(false);
   const msgTouchOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const composerFocusedOnTapRef = useRef(false);
   const threadLongPressTimerRef = useRef<number | null>(null);
   const threadLongPressFiredRef = useRef(false);
   const threadTouchOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -1863,7 +1865,21 @@ export function ChatWorkspace({
     setReplyTo(null);
     setEditingMessage(msg);
     setDraft(msg.text);
-    focusMessageInput();
+    const el = messageInputRef.current;
+    if (el) {
+      el.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        const input = messageInputRef.current;
+        if (!input) return;
+        input.focus({ preventScroll: true });
+        const len = msg.text.length;
+        try {
+          input.setSelectionRange(len, len);
+        } catch {
+          // Ignore selection errors.
+        }
+      });
+    }
   }
 
   function cancelEditMessage() {
@@ -2277,8 +2293,7 @@ export function ChatWorkspace({
     }
   }
 
-  function handleSendMessage(event: React.FormEvent) {
-    event.preventDefault();
+  function submitComposer() {
     if (editingMessage) {
       void handleSaveEditMessage();
       focusMessageInput();
@@ -2288,10 +2303,21 @@ export function ChatWorkspace({
     focusMessageInput();
   }
 
+  function handleSendMessage(event: React.FormEvent) {
+    event.preventDefault();
+    submitComposer();
+  }
+
   async function handleToggleReaction(messageId: string, emoji: string) {
     if (!activeThread || messageId.startsWith("temp_")) return;
+    const wasComposerFocused =
+      typeof document !== "undefined" &&
+      document.activeElement === messageInputRef.current;
     setReactingMsgId(null);
     setActionMsgId(null);
+    if (wasComposerFocused) {
+      focusMessageInput();
+    }
 
     try {
       const response = await fetch(`/api/chat/messages/${messageId}/react`, {
@@ -4010,6 +4036,10 @@ export function ChatWorkspace({
                               canInteractMsg
                                 ? (e) => {
                                     if (e.touches.length !== 1) return;
+                                    composerFocusedOnTapRef.current =
+                                      typeof document !== "undefined" &&
+                                      document.activeElement ===
+                                        messageInputRef.current;
                                     const targetEl = e.target as HTMLElement | null;
                                     if (
                                       targetEl?.closest(
@@ -4329,6 +4359,15 @@ export function ChatWorkspace({
                                 (msg.attachmentUrl || msg.attachmentLabel) &&
                                 mediaVisible ? (
                                 <div
+                                  onMouseDown={(e) => {
+                                    if (
+                                      typeof document !== "undefined" &&
+                                      document.activeElement ===
+                                        messageInputRef.current
+                                    ) {
+                                      e.preventDefault();
+                                    }
+                                  }}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     if (
@@ -4339,6 +4378,10 @@ export function ChatWorkspace({
                                       return;
                                     }
                                     setActionMsgId(showActionBar ? null : msg.id);
+                                    if (composerFocusedOnTapRef.current) {
+                                      composerFocusedOnTapRef.current = false;
+                                      focusMessageInput();
+                                    }
                                   }}
                                   onDoubleClick={() => {
                                     void handleToggleReaction(msg.id, "❤️");
@@ -4447,6 +4490,15 @@ export function ChatWorkspace({
                                 </div>
                               ) : (
                                 <div
+                                  onMouseDown={(e) => {
+                                    if (
+                                      typeof document !== "undefined" &&
+                                      document.activeElement ===
+                                        messageInputRef.current
+                                    ) {
+                                      e.preventDefault();
+                                    }
+                                  }}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     if (
@@ -4457,6 +4509,10 @@ export function ChatWorkspace({
                                       return;
                                     }
                                     setActionMsgId(showActionBar ? null : msg.id);
+                                    if (composerFocusedOnTapRef.current) {
+                                      composerFocusedOnTapRef.current = false;
+                                      focusMessageInput();
+                                    }
                                   }}
                                   onDoubleClick={() => {
                                     if (!isDeleted) {
@@ -4594,6 +4650,7 @@ export function ChatWorkspace({
 
                               {showActionBar && !msg.id.startsWith("temp_") && (
                                 <div
+                                  onMouseDown={(e) => e.preventDefault()}
                                   onClick={(e) => e.stopPropagation()}
                                   className={`auth-fade-up mt-1 flex flex-wrap items-center gap-1 rounded-full border border-[var(--chat-border)]/60 bg-transparent px-2 py-0.5 text-[var(--chat-text)] shadow-sm backdrop-blur-md ${isMe ? "ml-auto w-fit" : "w-fit"
                                     }`}
@@ -4601,19 +4658,17 @@ export function ChatWorkspace({
                                   {isMe ? (
                                     <>
                                       {canEditText && (
-                                        <button
-                                          type="button"
-                                          onClick={() => startEditMessage(msg)}
+                                        <KeepFocusButton
+                                          onTap={() => startEditMessage(msg)}
                                           className="rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
                                         >
                                           Edit
-                                        </button>
+                                        </KeepFocusButton>
                                       )}
                                       {!isDeleted && (
-                                        <button
-                                          type="button"
+                                        <KeepFocusButton
                                           disabled={deletingMsg}
-                                          onClick={() =>
+                                          onTap={() =>
                                             void deleteMessageByTarget(
                                               msg,
                                               "everyone"
@@ -4622,28 +4677,26 @@ export function ChatWorkspace({
                                           className="rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-[#E5484D] transition hover:bg-red-500/12 disabled:opacity-50"
                                         >
                                           Delete for everyone
-                                        </button>
+                                        </KeepFocusButton>
                                       )}
-                                      <button
-                                        type="button"
+                                      <KeepFocusButton
                                         disabled={deletingMsg}
-                                        onClick={() =>
+                                        onTap={() =>
                                           void deleteMessageByTarget(msg, "me")
                                         }
                                         className="rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-[#E5484D] transition hover:bg-red-500/12 disabled:opacity-50"
                                       >
                                         Delete
-                                      </button>
+                                      </KeepFocusButton>
                                     </>
                                   ) : (
                                     <>
                                       {!isDeleted && (
                                         <>
                                           {QUICK_EMOJIS.map((emoji) => (
-                                            <button
+                                            <KeepFocusButton
                                               key={emoji}
-                                              type="button"
-                                              onClick={() =>
+                                              onTap={() =>
                                                 void handleToggleReaction(
                                                   msg.id,
                                                   emoji
@@ -4652,21 +4705,20 @@ export function ChatWorkspace({
                                               className="rounded-full p-0.5 text-xs leading-none transition hover:scale-125"
                                             >
                                               {emoji}
-                                            </button>
+                                            </KeepFocusButton>
                                           ))}
                                           <span className="h-3 w-px bg-[var(--chat-border)]/70" />
                                         </>
                                       )}
-                                      <button
-                                        type="button"
+                                      <KeepFocusButton
                                         disabled={deletingMsg}
-                                        onClick={() =>
+                                        onTap={() =>
                                           void deleteMessageByTarget(msg, "me")
                                         }
                                         className="rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-[#E5484D] transition hover:bg-red-500/12 disabled:opacity-50"
                                       >
                                         Delete
-                                      </button>
+                                      </KeepFocusButton>
                                     </>
                                   )}
                                 </div>
@@ -5007,19 +5059,39 @@ export function ChatWorkspace({
 
                       {emojiMenuOpen && (
                         <EmojiPickerPopover
-                          onSelectEmoji={(emoji) =>
-                            handleDraftChange(`${draft}${emoji}`)
-                          }
-                          onClose={() => setEmojiMenuOpen(false)}
+                          onSelectEmoji={(emoji) => {
+                            const input = messageInputRef.current;
+                            if (
+                              input &&
+                              typeof input.selectionStart === "number" &&
+                              typeof input.selectionEnd === "number"
+                            ) {
+                              const start = input.selectionStart;
+                              const end = input.selectionEnd;
+                              const nextDraft = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`;
+                              handleDraftChange(nextDraft);
+                              requestAnimationFrame(() => {
+                                const el = messageInputRef.current;
+                                if (!el) return;
+                                el.focus({ preventScroll: true });
+                                const caret = start + emoji.length;
+                                el.setSelectionRange(caret, caret);
+                              });
+                            } else {
+                              handleDraftChange(`${draft}${emoji}`);
+                              focusMessageInput();
+                            }
+                          }}
+                          onClose={() => {
+                            setEmojiMenuOpen(false);
+                            focusMessageInput();
+                          }}
                         />
                       )}
 
                       <div className="flex min-w-0 flex-1 items-end gap-1 rounded-[24px] border border-[var(--chat-border)] bg-[var(--chat-panel-bg,var(--chat-surface))] py-1.5 pr-1.5 pl-2.5 shadow-[0_8px_24px_rgba(35,34,52,0.10)] focus-within:ring-2 focus-within:ring-[var(--chat-accent)]/25 sm:gap-1.5 sm:pl-3">
-                        <button
-                          type="button"
-                          onPointerDown={(e) => e.preventDefault()}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => setEmojiMenuOpen((prev) => !prev)}
+                        <KeepFocusButton
+                          onTap={() => setEmojiMenuOpen((prev) => !prev)}
                           aria-label="Insert emoji"
                           title="Emojis"
                           className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
@@ -5039,7 +5111,7 @@ export function ChatWorkspace({
                             <line x1="9" y1="9" x2="9.01" y2="9" />
                             <line x1="15" y1="9" x2="15.01" y2="9" />
                           </svg>
-                        </button>
+                        </KeepFocusButton>
 
                         <textarea
                           ref={messageInputRef}
@@ -5116,11 +5188,9 @@ export function ChatWorkspace({
                         </button>
 
                         {draft.trim() ? (
-                          <button
-                            type="submit"
+                          <KeepFocusButton
                             disabled={sending}
-                            onPointerDown={(e) => e.preventDefault()}
-                            onMouseDown={(e) => e.preventDefault()}
+                            onTap={() => submitComposer()}
                             aria-label="Send message"
                             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white shadow-sm transition hover:bg-[var(--chat-accent-hover)] active:scale-95 disabled:opacity-60 sm:h-10 sm:w-10"
                           >
@@ -5132,7 +5202,7 @@ export function ChatWorkspace({
                             >
                               <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
                             </svg>
-                          </button>
+                          </KeepFocusButton>
                         ) : (
                           <button
                             type="button"

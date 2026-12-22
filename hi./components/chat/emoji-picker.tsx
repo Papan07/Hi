@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { KeepFocusButton } from "@/components/chat/keep-focus-button";
 
 interface EmojiCategory {
   id: string;
@@ -193,9 +194,16 @@ export function EmojiPickerPopover({
     );
   }, [activeCategory, query]);
 
+  function keepComposerFocus(e: React.SyntheticEvent) {
+    if ((e.target as HTMLElement | null)?.closest("input")) return;
+    e.preventDefault();
+  }
+
   return (
     <div
       onClick={(e) => e.stopPropagation()}
+      onPointerDown={keepComposerFocus}
+      onMouseDown={keepComposerFocus}
       className="auth-fade-up absolute bottom-14 left-0 z-30 flex w-72 flex-col overflow-hidden rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg)] p-3 text-[var(--chat-text)] shadow-2xl backdrop-blur-xl sm:w-80"
     >
       <div className="mb-2 flex items-center gap-2">
@@ -206,14 +214,13 @@ export function EmojiPickerPopover({
           placeholder="Search emojis (love, fire, hi...)"
           className="min-w-0 flex-1 rounded-xl border border-[var(--chat-border)] bg-[var(--chat-input-bg)] px-3 py-1.5 text-xs text-[var(--chat-text)] outline-none placeholder:text-[var(--chat-text-faint)] focus:border-[var(--chat-accent-soft)]"
         />
-        <button
-          type="button"
-          onClick={onClose}
+        <KeepFocusButton
+          onTap={onClose}
           aria-label="Close emoji picker"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
         >
           ✕
-        </button>
+        </KeepFocusButton>
       </div>
 
       {!query.trim() && (
@@ -221,11 +228,10 @@ export function EmojiPickerPopover({
           {EMOJI_CATEGORIES.map((cat) => {
             const selected = cat.id === activeCategory;
             return (
-              <button
+              <KeepFocusButton
                 key={cat.id}
-                type="button"
                 title={cat.label}
-                onClick={() => setActiveCategory(cat.id)}
+                onTap={() => setActiveCategory(cat.id)}
                 className={`flex h-8 flex-1 items-center justify-center rounded-xl text-base transition ${
                   selected
                     ? "bg-[var(--chat-surface-strong)] ring-1 ring-[var(--chat-accent-soft)]"
@@ -233,7 +239,7 @@ export function EmojiPickerPopover({
                 }`}
               >
                 {cat.icon}
-              </button>
+              </KeepFocusButton>
             );
           })}
         </div>
@@ -246,14 +252,13 @@ export function EmojiPickerPopover({
           </p>
         ) : (
           visibleEmojis.map((item) => (
-            <button
+            <KeepFocusButton
               key={item.char}
-              type="button"
-              onClick={() => onSelectEmoji(item.char)}
+              onTap={() => onSelectEmoji(item.char)}
               className="flex h-8 w-8 items-center justify-center rounded-xl text-xl transition hover:scale-120 hover:bg-[var(--chat-surface-hover)]"
             >
               {item.char}
-            </button>
+            </KeepFocusButton>
           ))
         )}
       </div>
