@@ -9,6 +9,7 @@ import {
   serializeMessage,
 } from "@/lib/chat/server";
 import { emitToUser } from "@/lib/chat/realtime";
+import { sendPushToUser } from "@/lib/chat/push-server";
 
 export async function GET(
   _request: Request,
@@ -175,6 +176,12 @@ export async function POST(
           emitToUser(peerId, "chat:message-created", {
             conversationId,
             message: peerPayload,
+          }),
+          sendPushToUser(peerId, {
+            kind: "message",
+            title: created.sender.name,
+            body: peerPayload.text,
+            conversationId,
           })
         );
       }

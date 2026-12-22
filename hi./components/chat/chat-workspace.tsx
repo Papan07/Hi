@@ -1,6 +1,13 @@
 "use client";
 
 import dynamic from "next/dynamic";
+
+declare global {
+  interface Window {
+    __hieeHandleBack?: () => boolean;
+    HieeNativeBar?: unknown;
+  }
+}
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AuthUser } from "@/components/auth-portal";
@@ -36,6 +43,7 @@ import {
   startCallRingtone,
   unlockAudioContext,
 } from "@/lib/chat/sound-effects";
+import { registerPushNotifications } from "@/lib/chat/push-client";
 
 const ChatCallsPanel = dynamic(
   () =>
@@ -370,6 +378,172 @@ export function ChatWorkspace({
   const voiceDurationRef = useRef(0);
   const voiceSendOnStopRef = useRef(false);
 
+  const canGoBackInApp = Boolean(
+    lightboxImageUrl ||
+      viewingDocument ||
+      cameraOpen ||
+      pendingMediaFile ||
+      profilePhotoOpen ||
+      mobileSaveContactOpen ||
+      newChatOpen ||
+      deleteTargetMsg ||
+      activeModal ||
+      emojiMenuOpen ||
+      actionMsgId ||
+      reactingMsgId ||
+      editingNote ||
+      showMobileStatusViewer ||
+      showMobileAddContact ||
+      showMobileSettingsDetail ||
+      showMobileCallsDetail ||
+      mobileProfileTarget ||
+      hieeAiOpen ||
+      mobileShowChat ||
+      navSection !== "chats"
+  );
+
+  const handleInAppBack = useCallback((): boolean => {
+    if (lightboxImageUrl) {
+      setLightboxImageUrl(null);
+      return true;
+    }
+    if (viewingDocument) {
+      setViewingDocument(null);
+      return true;
+    }
+    if (cameraOpen) {
+      setCameraOpen(false);
+      return true;
+    }
+    if (pendingMediaFile) {
+      setPendingMediaFile(null);
+      return true;
+    }
+    if (profilePhotoOpen) {
+      setProfilePhotoOpen(false);
+      return true;
+    }
+    if (mobileSaveContactOpen) {
+      setMobileSaveContactOpen(false);
+      return true;
+    }
+    if (newChatOpen) {
+      setNewChatOpen(false);
+      return true;
+    }
+    if (deleteTargetMsg) {
+      setDeleteTargetMsg(null);
+      return true;
+    }
+    if (activeModal) {
+      setActiveModal(null);
+      return true;
+    }
+    if (emojiMenuOpen) {
+      setEmojiMenuOpen(false);
+      return true;
+    }
+    if (actionMsgId || reactingMsgId) {
+      setActionMsgId(null);
+      setReactingMsgId(null);
+      return true;
+    }
+    if (editingNote) {
+      setEditingNote(false);
+      return true;
+    }
+    if (showMobileStatusViewer) {
+      setShowMobileStatusViewer(false);
+      return true;
+    }
+    if (showMobileAddContact) {
+      setShowMobileAddContact(false);
+      return true;
+    }
+    if (showMobileSettingsDetail) {
+      setShowMobileSettingsDetail(false);
+      return true;
+    }
+    if (showMobileCallsDetail) {
+      setShowMobileCallsDetail(false);
+      return true;
+    }
+    if (mobileProfileTarget) {
+      setMobileProfileTarget(null);
+      return true;
+    }
+    if (hieeAiOpen) {
+      setHieeAiOpen(false);
+      return true;
+    }
+    if (mobileShowChat) {
+      setMobileShowChat(false);
+      return true;
+    }
+    if (navSection !== "chats") {
+      setNavSection("chats");
+      return true;
+    }
+    return false;
+  }, [
+    actionMsgId,
+    activeModal,
+    cameraOpen,
+    deleteTargetMsg,
+    editingNote,
+    emojiMenuOpen,
+    hieeAiOpen,
+    lightboxImageUrl,
+    mobileProfileTarget,
+    mobileSaveContactOpen,
+    mobileShowChat,
+    navSection,
+    newChatOpen,
+    pendingMediaFile,
+    profilePhotoOpen,
+    reactingMsgId,
+    showMobileAddContact,
+    showMobileCallsDetail,
+    showMobileSettingsDetail,
+    showMobileStatusViewer,
+    viewingDocument,
+  ]);
+
+  const handleInAppBackRef = useRef(handleInAppBack);
+  useEffect(() => {
+    handleInAppBackRef.current = handleInAppBack;
+  }, [handleInAppBack]);
+
+  useEffect(() => {
+    window.__hieeHandleBack = () => handleInAppBackRef.current();
+    return () => {
+      delete window.__hieeHandleBack;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (window.HieeNativeBar) return;
+
+    if (
+      canGoBackInApp &&
+      !(window.history.state as { hieeInApp?: boolean } | null)?.hieeInApp
+    ) {
+      window.history.pushState({ hieeInApp: true }, "");
+    }
+  }, [canGoBackInApp]);
+
+  useEffect(() => {
+    if (window.HieeNativeBar) return;
+
+    const handlePopState = () => {
+      handleInAppBackRef.current();
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
+
   useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
@@ -386,6 +560,7 @@ export function ChatWorkspace({
     const handleFirstInteraction = () => {
       unlockAudioContext();
       requestNotificationPermissionOnce();
+      void registerPushNotifications();
     };
     window.addEventListener("pointerdown", handleFirstInteraction, {
       passive: true,
@@ -541,10 +716,47 @@ export function ChatWorkspace({
     sendSignal: sendRtcSignal,
   });
 
-  const webrtcSignalRef = useRef(webrtc.handleSignalEvent);
+  const handleWebRtcSignal = webrtc.handleSignalEvent;
+  const webrtcSignalRef = useRef(handleWebRtcSignal);
   useEffect(() => {
-    webrtcSignalRef.current = webrtc.handleSignalEvent;
-  }, [webrtc.handleSignalEvent]);
+    webrtcSignalRef.current = handleWebRtcSignal;
+  }, [handleWebRtcSignal]);
+
+  const checkPendingCall = useCallback(async () => {
+    try {
+      const res = await fetch("/api/chat/calls/pending", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as { call: unknown };
+      if (data?.call) {
+        void handleWebRtcSignal("webrtc:offer", data.call);
+      }
+    } catch {
+      // Ignore transient pending call lookup failures.
+    }
+  }, [handleWebRtcSignal]);
+
+  useEffect(() => {
+    let cleanupPush: (() => void) | undefined;
+    void registerPushNotifications(() => {
+      void checkPendingCall();
+    }).then((cleanup) => {
+      cleanupPush = cleanup;
+    });
+
+    void checkPendingCall();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void checkPendingCall();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      cleanupPush?.();
+    };
+  }, [checkPendingCall]);
 
   // Play outgoing caller tune or incoming call ringtone + phone notification
   useEffect(() => {

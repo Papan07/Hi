@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "571705660030",
+    "project_id": "hiee-e6de6",
+    "storage_bucket": "hiee-e6de6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:571705660030:android:5bee511b0cd5b9c06d7e2f",
+        "android_client_info": {
+          "package_name": "com.hiee.chat"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCPn97ZqPTGXQI1OK-hs3PNopCG83mNqa8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

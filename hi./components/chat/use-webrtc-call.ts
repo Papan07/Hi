@@ -267,6 +267,24 @@ export function useWebRtcCall({
       if (eventName === "webrtc:ringing") {
         if (peerRef.current && payload.fromUserId === peerRef.current.id) {
           setPeerRinging(true);
+          const pc = pcRef.current;
+          if (pc?.localDescription) {
+            void sendSignal(peerRef.current.id, "webrtc:offer", {
+              fromUserId: currentUser.id,
+              conversationId: peerRef.current.conversationId,
+              callType,
+              offer: pc.localDescription,
+              caller: {
+                id: currentUser.id,
+                name: currentUser.name,
+                handle: currentUser.username
+                  ? `@${currentUser.username}`
+                  : currentUser.email,
+                initials: currentUser.name.slice(0, 2).toUpperCase(),
+                avatarUrl: currentUser.avatarUrl ?? null,
+              },
+            });
+          }
         }
         return;
       }
@@ -321,7 +339,7 @@ export function useWebRtcCall({
         cleanupMediaAndPc();
       }
     },
-    [cleanupMediaAndPc, currentUser.id, flushCandidates, sendSignal]
+    [callType, cleanupMediaAndPc, currentUser, flushCandidates, sendSignal]
   );
 
   const startCall = useCallback(
@@ -359,20 +377,34 @@ export function useWebRtcCall({
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
 
+        const callerInfo = {
+          id: currentUser.id,
+          name: currentUser.name,
+          handle: currentUser.username
+            ? `@${currentUser.username}`
+            : currentUser.email,
+          initials: currentUser.name.slice(0, 2).toUpperCase(),
+          avatarUrl: currentUser.avatarUrl ?? null,
+        };
+
+        void fetch("/api/chat/calls/notify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            conversationId: targetPeer.conversationId,
+            calleeId: targetPeer.id,
+            callType: type,
+            offer,
+            caller: callerInfo,
+          }),
+        }).catch(() => {});
+
         await sendSignal(targetPeer.id, "webrtc:offer", {
           fromUserId: currentUser.id,
           conversationId: targetPeer.conversationId,
           callType: type,
           offer,
-          caller: {
-            id: currentUser.id,
-            name: currentUser.name,
-            handle: currentUser.username
-              ? `@${currentUser.username}`
-              : currentUser.email,
-            initials: currentUser.name.slice(0, 2).toUpperCase(),
-            avatarUrl: currentUser.avatarUrl ?? null,
-          },
+          caller: callerInfo,
         });
       } catch (err) {
         cleanupMediaAndPc();
@@ -417,6 +449,12 @@ export function useWebRtcCall({
         answer,
       });
 
+      void fetch("/api/chat/calls/notify", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ peerId: incoming.fromUserId }),
+      }).catch(() => {});
+
       setStatus("connected");
     } catch (err) {
       await sendSignal(incoming.fromUserId, "webrtc:reject", {
@@ -445,6 +483,11 @@ export function useWebRtcCall({
         fromUserId: currentUser.id,
         reason: "Call declined",
       });
+      void fetch("/api/chat/calls/notify", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ peerId: incoming.fromUserId }),
+      }).catch(() => {});
     }
     cleanupMediaAndPc();
   }, [cleanupMediaAndPc, currentUser.id, sendSignal]);
@@ -456,6 +499,11 @@ export function useWebRtcCall({
         fromUserId: currentUser.id,
         conversationId: activePeer.conversationId,
       });
+      void fetch("/api/chat/calls/notify", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ peerId: activePeer.id }),
+      }).catch(() => {});
     }
     cleanupMediaAndPc();
   }, [cleanupMediaAndPc, currentUser.id, sendSignal]);

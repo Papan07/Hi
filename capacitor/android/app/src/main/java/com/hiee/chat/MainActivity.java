@@ -19,6 +19,7 @@ import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -195,6 +196,35 @@ public class MainActivity extends BridgeActivity {
 
         ensureNotificationChannels();
         requestNotificationPermissionIfNeeded();
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = bridge != null ? bridge.getWebView() : null;
+                if (webView == null) {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    setEnabled(true);
+                    return;
+                }
+
+                webView.evaluateJavascript(
+                    "(function(){ if (typeof window.__hieeHandleBack === 'function') { return window.__hieeHandleBack() ? 'handled' : 'root'; } return 'none'; })()",
+                    result -> {
+                        if ("\"handled\"".equals(result)) {
+                            return;
+                        }
+                        if ("\"none\"".equals(result) && webView.canGoBack()) {
+                            webView.goBack();
+                            return;
+                        }
+                        setEnabled(false);
+                        getOnBackPressedDispatcher().onBackPressed();
+                        setEnabled(true);
+                    }
+                );
+            }
+        });
     }
 
     @Override
