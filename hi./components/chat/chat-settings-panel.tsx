@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { logoutAndNavigate } from "@/lib/auth/client-logout";
 import type { AuthUser } from "@/components/auth-portal";
 import { getAppTheme, type AppThemeMode } from "@/lib/chat/themes";
 import type { SerializedThread } from "@/lib/chat/server";
@@ -331,9 +332,7 @@ export function ChatSettingsPanel({
   async function handleLogout(target = "/") {
     setLoggingOut(true);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
-      router.replace(target);
-      router.refresh();
+      await logoutAndNavigate(router, target);
     } finally {
       setLoggingOut(false);
     }

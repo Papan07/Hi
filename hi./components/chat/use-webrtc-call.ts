@@ -49,11 +49,13 @@ interface UseWebRtcCallOptions {
 
 export function useWebRtcCall({
   currentUser,
-  isRealtimeConnected,
+  isRealtimeConnected: _isRealtimeConnected,
   isPeerOnline,
-  onlineUserIds,
+  onlineUserIds: _onlineUserIds,
   sendSignal,
 }: UseWebRtcCallOptions) {
+  void _isRealtimeConnected;
+  void _onlineUserIds;
   const [status, setStatus] = useState<CallStatus>("idle");
   const [callType, setCallType] = useState<CallType>("audio");
   const [peer, setPeer] = useState<CallPeerInfo | null>(null);
@@ -72,6 +74,11 @@ export function useWebRtcCall({
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const peerRef = useRef<CallPeerInfo | null>(null);
   const outgoingOfferSentWhileOnlineRef = useRef(false);
+  const peerRingingRef = useRef(false);
+
+  useEffect(() => {
+    peerRingingRef.current = peerRinging;
+  }, [peerRinging]);
 
   const cleanupMediaAndPc = useCallback(() => {
     if (pcRef.current) {
@@ -110,31 +117,41 @@ export function useWebRtcCall({
     return () => clearInterval(timer);
   }, [status]);
 
+  // Retry sending the call offer while outgoing until the recipient's phone acknowledges ringing
   useEffect(() => {
-    if (status !== "outgoing" || !peer || !onlineUserIds) return;
-    const peerIsOnlineNow = onlineUserIds.has(peer.id);
-    if (!peerIsOnlineNow || outgoingOfferSentWhileOnlineRef.current) return;
+    if (status !== "outgoing" || !peer) return;
+    let attempts = 0;
 
-    const pc = pcRef.current;
-    if (!pc?.localDescription) return;
+    const retryTimer = window.setInterval(() => {
+      if (peerRingingRef.current || attempts >= 12) {
+        window.clearInterval(retryTimer);
+        return;
+      }
+      const pc = pcRef.current;
+      if (!pc?.localDescription) return;
+      attempts += 1;
 
-    outgoingOfferSentWhileOnlineRef.current = true;
-    void sendSignal(peer.id, "webrtc:offer", {
-      fromUserId: currentUser.id,
-      conversationId: peer.conversationId,
-      callType,
-      offer: pc.localDescription,
-      caller: {
-        id: currentUser.id,
-        name: currentUser.name,
-        handle: currentUser.username
-          ? `@${currentUser.username}`
-          : currentUser.email,
-        initials: currentUser.name.slice(0, 2).toUpperCase(),
-        avatarUrl: currentUser.avatarUrl ?? null,
-      },
-    });
-  }, [callType, currentUser, onlineUserIds, peer, sendSignal, status]);
+      void sendSignal(peer.id, "webrtc:offer", {
+        fromUserId: currentUser.id,
+        conversationId: peer.conversationId,
+        callType,
+        offer: pc.localDescription,
+        caller: {
+          id: currentUser.id,
+          name: currentUser.name,
+          handle: currentUser.username
+            ? `@${currentUser.username}`
+            : currentUser.email,
+          initials: currentUser.name.slice(0, 2).toUpperCase(),
+          avatarUrl: currentUser.avatarUrl ?? null,
+        },
+      });
+    }, 2500);
+
+    return () => {
+      window.clearInterval(retryTimer);
+    };
+  }, [callType, currentUser, peer, sendSignal, status]);
 
   useEffect(() => {
     return () => {
@@ -205,7 +222,20 @@ export function useWebRtcCall({
         const offerPayload = payload as unknown as IncomingOfferPayload;
         if (!offerPayload?.fromUserId || !offerPayload?.offer) return;
 
-        if (pcRef.current) {
+        // Deduplicate retried offers for the same incoming call and re-acknowledge ringing
+        if (
+          incomingOfferRef.current &&
+          incomingOfferRef.current.fromUserId === offerPayload.fromUserId &&
+          incomingOfferRef.current.conversationId === offerPayload.conversationId
+        ) {
+          void sendSignal(offerPayload.fromUserId, "webrtc:ringing", {
+            fromUserId: currentUser.id,
+            conversationId: offerPayload.conversationId,
+          });
+          return;
+        }
+
+        if (pcRef.current || incomingOfferRef.current) {
           void sendSignal(offerPayload.fromUserId, "webrtc:reject", {
             fromUserId: currentUser.id,
             reason: "User is busy on another call",
@@ -298,9 +328,9 @@ export function useWebRtcCall({
     async (targetPeer: CallPeerInfo, type: CallType) => {
       setCallError(null);
 
-      if (!isRealtimeConnected) {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setCallError(
-          "Supabase Realtime is connecting. Please try again in a moment."
+          "You appear to be offline. Turn on your internet to place a call."
         );
         return;
       }
@@ -358,7 +388,6 @@ export function useWebRtcCall({
       createPeerConnection,
       currentUser,
       isPeerOnline,
-      isRealtimeConnected,
       sendSignal,
     ]
   );

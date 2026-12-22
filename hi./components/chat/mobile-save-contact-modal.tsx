@@ -47,7 +47,7 @@ export function MobileSaveContactModal({
   const cleanLookupUser = username.trim().replace(/^@+/, "").toLowerCase();
   const cleanLookupDigits = phoneNumber.replace(/\D/g, "");
   const hasLookupQuery =
-    open && (cleanLookupUser.length >= 2 || cleanLookupDigits.length >= 4);
+    open && (cleanLookupUser.length >= 2 || cleanLookupDigits.length >= 6);
 
   useEffect(() => {
     if (!hasLookupQuery) return;

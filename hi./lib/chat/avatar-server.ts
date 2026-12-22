@@ -7,6 +7,90 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 const LOCAL_UPLOAD_DIR = path.join(process.cwd(), "uploads", "chat");
 const AVATAR_FILENAME_REGEX = /^avatar-([a-zA-Z0-9_-]{4,64})\.jpg$/;
+const AVATAR_CACHE_TTL_MS = 60_000;
+
+const globalForAvatarCache = globalThis as unknown as {
+  __hieeAvatarVersions?: Map<string, string>;
+  __hieeAvatarCachedAt?: number;
+};
+
+async function getCachedSupabaseAvatarVersions(): Promise<Map<string, string>> {
+  const now = Date.now();
+  if (
+    globalForAvatarCache.__hieeAvatarVersions &&
+    globalForAvatarCache.__hieeAvatarCachedAt &&
+    now - globalForAvatarCache.__hieeAvatarCachedAt < AVATAR_CACHE_TTL_MS
+  ) {
+    return new Map(globalForAvatarCache.__hieeAvatarVersions);
+  }
+
+  const freshVersions = new Map<string, string>();
+  let fetched = false;
+
+  try {
+    const admin = createAdminClient();
+    const listPromise = (async () => {
+      let offset = 0;
+      const pageSize = 1000;
+
+      while (true) {
+        const { data, error } = await admin.storage
+          .from(CHAT_MEDIA_BUCKET)
+          .list("chat", {
+            limit: pageSize,
+            offset,
+            search: "avatar-",
+          });
+
+        if (error || !data || data.length === 0) {
+          if (!error) fetched = true;
+          break;
+        }
+
+        fetched = true;
+        for (const item of data) {
+          const match = AVATAR_FILENAME_REGEX.exec(item.name);
+          if (!match) continue;
+          const uid = match[1];
+          if (!freshVersions.has(uid)) {
+            const ts = Date.parse(item.updated_at || item.created_at || "");
+            freshVersions.set(
+              uid,
+              Number.isFinite(ts) && ts > 0 ? String(ts) : "1"
+            );
+          }
+        }
+
+        if (data.length < pageSize) {
+          break;
+        }
+        offset += pageSize;
+      }
+    })();
+
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      listPromise,
+      new Promise<void>((resolve) => {
+        timeoutId = setTimeout(resolve, 2000);
+      }),
+    ]).finally(() => {
+      if (timeoutId) clearTimeout(timeoutId);
+    });
+  } catch {
+    // Fall back to local disk checks below if Supabase Storage is unavailable.
+  }
+
+  if (fetched) {
+    globalForAvatarCache.__hieeAvatarVersions = freshVersions;
+    globalForAvatarCache.__hieeAvatarCachedAt = Date.now();
+    return new Map(freshVersions);
+  }
+
+  return globalForAvatarCache.__hieeAvatarVersions
+    ? new Map(globalForAvatarCache.__hieeAvatarVersions)
+    : freshVersions;
+}
 
 export function getAvatarFilename(userId: string): string {
   return `avatar-${userId}.jpg`;
@@ -33,59 +117,7 @@ export async function resolveAvatarUrls(
     return result;
   }
 
-  const versionByUserId = new Map<string, string>();
-
-  try {
-    const admin = createAdminClient();
-    const listPromise = (async () => {
-      let offset = 0;
-      const pageSize = 1000;
-
-      while (true) {
-        const { data, error } = await admin.storage
-          .from(CHAT_MEDIA_BUCKET)
-          .list("chat", {
-            limit: pageSize,
-            offset,
-            search: "avatar-",
-          });
-
-        if (error || !data || data.length === 0) {
-          break;
-        }
-
-        for (const item of data) {
-          const match = AVATAR_FILENAME_REGEX.exec(item.name);
-          if (!match) continue;
-          const uid = match[1];
-          if (!versionByUserId.has(uid)) {
-            const ts = Date.parse(item.updated_at || item.created_at || "");
-            versionByUserId.set(
-              uid,
-              Number.isFinite(ts) && ts > 0 ? String(ts) : "1"
-            );
-          }
-        }
-
-        if (data.length < pageSize) {
-          break;
-        }
-        offset += pageSize;
-      }
-    })();
-
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      listPromise,
-      new Promise<void>((resolve) => {
-        timeoutId = setTimeout(resolve, 2000);
-      }),
-    ]).finally(() => {
-      if (timeoutId) clearTimeout(timeoutId);
-    });
-  } catch {
-    // Fall back to local disk checks below if Supabase Storage is unavailable.
-  }
+  const versionByUserId = await getCachedSupabaseAvatarVersions();
 
   const missingIds = uniqueIds.filter((id) => !versionByUserId.has(id));
   if (missingIds.length > 0) {
@@ -127,6 +159,13 @@ export async function broadcastAvatarUpdate(
   userId: string,
   avatarUrl: string | null
 ): Promise<void> {
+  if (globalForAvatarCache.__hieeAvatarVersions) {
+    if (avatarUrl) {
+      globalForAvatarCache.__hieeAvatarVersions.set(userId, String(Date.now()));
+    } else {
+      globalForAvatarCache.__hieeAvatarVersions.delete(userId);
+    }
+  }
   try {
     const conversations = await prisma.conversation.findMany({
       where: {

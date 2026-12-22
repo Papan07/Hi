@@ -1,6 +1,15 @@
 package com.hiee.chat;
 
+import android.Manifest;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -10,6 +19,10 @@ import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
+import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -20,6 +33,11 @@ import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
     private static final int DEFAULT_BAR_COLOR = Color.parseColor("#FFFFFF");
+    private static final String CALL_CHANNEL_ID = "hiee_calls";
+    private static final String MSG_CHANNEL_ID = "hiee_messages";
+    private static final int CALL_NOTIFICATION_ID = 7001;
+    private static final int MSG_NOTIFICATION_ID = 7002;
+    private static final int REQ_POST_NOTIFICATIONS = 4001;
 
     private View topBarStrip;
     private View bottomBarStrip;
@@ -166,6 +184,7 @@ public class MainActivity extends BridgeActivity {
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().addJavascriptInterface(new NativeBarBridge(), "HieeNativeBar");
+            this.bridge.getWebView().addJavascriptInterface(new NativeNotifyBridge(), "HieeNativeNotify");
             this.bridge.addWebViewListener(new WebViewListener() {
                 @Override
                 public void onPageLoaded(WebView webView) {
@@ -173,10 +192,13 @@ public class MainActivity extends BridgeActivity {
                 }
             });
         }
+
+        ensureNotificationChannels();
+        requestNotificationPermissionIfNeeded();
     }
 
     @Override
-    protected void onPause() {
+    public void onPause() {
         super.onPause();
         CookieManager.getInstance().flush();
     }
@@ -250,6 +272,125 @@ public class MainActivity extends BridgeActivity {
     private int dpToPx(int dp) {
         float density = getResources().getDisplayMetrics().density;
         return Math.round(dp * density);
+    }
+
+    private void ensureNotificationChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null) return;
+
+        AudioAttributes ringAttrs = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+
+        NotificationChannel callChannel = new NotificationChannel(
+            CALL_CHANNEL_ID,
+            "Incoming Calls",
+            NotificationManager.IMPORTANCE_HIGH
+        );
+        callChannel.setDescription("Incoming voice and video calls on Hiee!");
+        callChannel.enableVibration(true);
+        callChannel.setVibrationPattern(new long[]{0, 350, 200, 350});
+        callChannel.setSound(
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+            ringAttrs
+        );
+        manager.createNotificationChannel(callChannel);
+
+        NotificationChannel msgChannel = new NotificationChannel(
+            MSG_CHANNEL_ID,
+            "Messages",
+            NotificationManager.IMPORTANCE_HIGH
+        );
+        msgChannel.setDescription("New message notifications on Hiee!");
+        msgChannel.enableVibration(true);
+        msgChannel.setSound(
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+            new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+        );
+        manager.createNotificationChannel(msgChannel);
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                    REQ_POST_NOTIFICATIONS
+                );
+            }
+        }
+    }
+
+    private PendingIntent createOpenAppPendingIntent() {
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getActivity(this, 0, intent, flags);
+    }
+
+    private class NativeNotifyBridge {
+        @JavascriptInterface
+        public void showCallNotification(String callerName, String callTypeLabel) {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    return;
+                }
+                ensureNotificationChannels();
+                NotificationCompat.Builder builder = new NotificationCompat.Builder(MainActivity.this, CALL_CHANNEL_ID)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle(callerName != null ? callerName : "Hiee! Call")
+                    .setContentText(callTypeLabel != null ? callTypeLabel : "Incoming call")
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setAutoCancel(true)
+                    .setOngoing(true)
+                    .setContentIntent(createOpenAppPendingIntent())
+                    .setFullScreenIntent(createOpenAppPendingIntent(), true);
+
+                NotificationManagerCompat.from(MainActivity.this).notify(CALL_NOTIFICATION_ID, builder.build());
+            });
+        }
+
+        @JavascriptInterface
+        public void cancelCallNotification() {
+            runOnUiThread(() ->
+                NotificationManagerCompat.from(MainActivity.this).cancel(CALL_NOTIFICATION_ID)
+            );
+        }
+
+        @JavascriptInterface
+        public void showMessageNotification(String senderName, String messageText) {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    return;
+                }
+                ensureNotificationChannels();
+                NotificationCompat.Builder builder = new NotificationCompat.Builder(MainActivity.this, MSG_CHANNEL_ID)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle(senderName != null ? senderName : "New message")
+                    .setContentText(messageText != null ? messageText : "Sent you a message")
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .setAutoCancel(true)
+                    .setContentIntent(createOpenAppPendingIntent());
+
+                NotificationManagerCompat.from(MainActivity.this).notify(MSG_NOTIFICATION_ID, builder.build());
+            });
+        }
     }
 
     private class NativeBarBridge {

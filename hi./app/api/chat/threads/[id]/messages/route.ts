@@ -1,8 +1,8 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { handleAuthRouteError } from "@/lib/auth/http";
 import { AuthFlowError } from "@/lib/auth/otp";
-import { getCurrentUser } from "@/lib/auth/session";
+import { getSessionPayload } from "@/lib/auth/session";
 import {
   assertConversationMember,
   getConversationMessages,
@@ -15,13 +15,12 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const currentUser = await getCurrentUser();
-    if (!currentUser) {
+    const [session, { id }] = await Promise.all([getSessionPayload(), params]);
+    if (!session) {
       throw new AuthFlowError("Authentication required.", 401);
     }
 
-    const { id } = await params;
-    const data = await getConversationMessages(id, currentUser.id);
+    const data = await getConversationMessages(id, session.sub);
     return NextResponse.json(data);
   } catch (err) {
     return handleAuthRouteError(err);
@@ -33,15 +32,18 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const currentUser = await getCurrentUser();
-    if (!currentUser) {
+    const [session, { id: conversationId }, rawPayload] = await Promise.all([
+      getSessionPayload(),
+      params,
+      request.json().catch(() => null),
+    ]);
+    if (!session) {
       throw new AuthFlowError("Authentication required.", 401);
     }
 
-    const { id: conversationId } = await params;
-    const conv = await assertConversationMember(conversationId, currentUser.id);
+    const currentUserId = session.sub;
 
-    const payload = (await request.json().catch(() => null)) as {
+    const payload = rawPayload as {
       text?: unknown;
       replyToId?: unknown;
       attachmentLabel?: unknown;
@@ -95,14 +97,18 @@ export async function POST(
       );
     }
 
-    if (replyToId) {
-      const targetMsg = await prisma.message.findFirst({
-        where: { id: replyToId, conversationId },
-        select: { id: true },
-      });
-      if (!targetMsg) {
-        throw new AuthFlowError("Reply target not found.", 400);
-      }
+    const [conv, replyTarget] = await Promise.all([
+      assertConversationMember(conversationId, currentUserId),
+      replyToId
+        ? prisma.message.findFirst({
+            where: { id: replyToId, conversationId },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (replyToId && !replyTarget) {
+      throw new AuthFlowError("Reply target not found.", 400);
     }
 
     const isSelfChat = conv.userAId === conv.userBId;
@@ -120,7 +126,7 @@ export async function POST(
       prisma.message.create({
         data: {
           conversationId,
-          senderId: currentUser.id,
+          senderId: currentUserId,
           body: text || defaultAttachmentBody,
           replyToId,
           attachmentLabel,
@@ -147,26 +153,33 @@ export async function POST(
       }),
     ]);
 
-    const senderPayload = serializeMessage(created, currentUser.id);
-    const broadcasts: Promise<void>[] = [
-      emitToUser(currentUser.id, "chat:message-created", {
-        conversationId,
-        message: senderPayload,
-      }),
-    ];
+    const senderPayload = serializeMessage(created, currentUserId);
+    const peerId =
+      !isSelfChat
+        ? conv.userAId === currentUserId
+          ? conv.userBId
+          : conv.userAId
+        : null;
+    const peerPayload = peerId ? serializeMessage(created, peerId) : null;
 
-    if (!isSelfChat) {
-      const peerId =
-        conv.userAId === currentUser.id ? conv.userBId : conv.userAId;
-      broadcasts.push(
-        emitToUser(peerId, "chat:message-created", {
+    // Broadcast asynchronously after responding so message send feels instant.
+    after(async () => {
+      const broadcasts: Promise<void>[] = [
+        emitToUser(currentUserId, "chat:message-created", {
           conversationId,
-          message: serializeMessage(created, peerId),
-        })
-      );
-    }
-
-    await Promise.all(broadcasts);
+          message: senderPayload,
+        }),
+      ];
+      if (peerId && peerPayload) {
+        broadcasts.push(
+          emitToUser(peerId, "chat:message-created", {
+            conversationId,
+            message: peerPayload,
+          })
+        );
+      }
+      await Promise.all(broadcasts);
+    });
 
     return NextResponse.json({ message: senderPayload }, { status: 201 });
   } catch (err) {

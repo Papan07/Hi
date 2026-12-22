@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AuthUser } from "@/components/auth-portal";
@@ -7,40 +8,136 @@ import { BrandLogo } from "@/components/brand-logo";
 import { createClient as createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { sendUserBroadcast } from "@/lib/chat/supabase-realtime-client";
 import { CHAT_THEMES, ChatInsideMenu } from "@/components/chat/chat-inside-menu";
-import { ChatCallsPanel, type CallLogEntry } from "@/components/chat/chat-calls-panel";
-import { ChatProfilePanel } from "@/components/chat/chat-profile-panel";
-import { MobileSaveContactModal } from "@/components/chat/mobile-save-contact-modal";
-import { ChatPeoplePanel } from "@/components/chat/chat-people-panel";
-import {
-  ChatSettingsPanel,
-  type ChatBubbleStyle,
-  type ChatTextSize,
+import type { CallLogEntry } from "@/components/chat/chat-calls-panel";
+import type {
+  ChatBubbleStyle,
+  ChatTextSize,
 } from "@/components/chat/chat-settings-panel";
-import { ChatStatusPanel } from "@/components/chat/chat-status-panel";
-import {
-  ChatSettingsModal,
-  type SettingsTab,
-} from "@/components/chat/chat-settings-modal";
-import { ChatThemeModal } from "@/components/chat/chat-theme-modal";
-import { ChatThemePanel } from "@/components/chat/chat-theme-panel";
+import type { SettingsTab } from "@/components/chat/chat-settings-modal";
 import { ChatTopMenu } from "@/components/chat/chat-top-menu";
 import { AvatarContent } from "@/components/chat/user-avatar";
-import { HieeAiChat, HieeAiIcon } from "@/components/chat/hiee-ai-chat";
-import { ProfilePhotoModal } from "@/components/chat/profile-photo-modal";
-import { CameraCaptureModal } from "@/components/chat/camera-capture-modal";
+import { HieeAiIcon } from "@/components/chat/hiee-ai-chat";
 import {
   DocumentAttachmentCard,
-  DocumentViewerModal,
   type DocumentOpenPayload,
 } from "@/components/chat/document-attachment";
-import { EmojiPickerPopover } from "@/components/chat/emoji-picker";
-import { MediaPreviewModal } from "@/components/chat/media-preview-modal";
 import { useWebRtcCall } from "@/components/chat/use-webrtc-call";
 import {
   VoiceMessagePlayer,
   formatAudioClock,
 } from "@/components/chat/voice-message-player";
-import { WebRtcCallOverlay } from "@/components/chat/webrtc-call-overlay";
+import {
+  cancelIncomingCallNotification,
+  notifyIncomingCall,
+  notifyIncomingMessage,
+  playMessageNotificationSound,
+  requestNotificationPermissionOnce,
+  startCallerTune,
+  startCallRingtone,
+  unlockAudioContext,
+} from "@/lib/chat/sound-effects";
+
+const ChatCallsPanel = dynamic(
+  () =>
+    import("@/components/chat/chat-calls-panel").then((m) => m.ChatCallsPanel),
+  { ssr: false }
+);
+const ChatProfilePanel = dynamic(
+  () =>
+    import("@/components/chat/chat-profile-panel").then(
+      (m) => m.ChatProfilePanel
+    ),
+  { ssr: false }
+);
+const MobileSaveContactModal = dynamic(
+  () =>
+    import("@/components/chat/mobile-save-contact-modal").then(
+      (m) => m.MobileSaveContactModal
+    ),
+  { ssr: false }
+);
+const ChatPeoplePanel = dynamic(
+  () =>
+    import("@/components/chat/chat-people-panel").then(
+      (m) => m.ChatPeoplePanel
+    ),
+  { ssr: false }
+);
+const ChatSettingsPanel = dynamic(
+  () =>
+    import("@/components/chat/chat-settings-panel").then(
+      (m) => m.ChatSettingsPanel
+    ),
+  { ssr: false }
+);
+const ChatStatusPanel = dynamic(
+  () =>
+    import("@/components/chat/chat-status-panel").then(
+      (m) => m.ChatStatusPanel
+    ),
+  { ssr: false }
+);
+const ChatSettingsModal = dynamic(
+  () =>
+    import("@/components/chat/chat-settings-modal").then(
+      (m) => m.ChatSettingsModal
+    ),
+  { ssr: false }
+);
+const ChatThemeModal = dynamic(
+  () =>
+    import("@/components/chat/chat-theme-modal").then((m) => m.ChatThemeModal),
+  { ssr: false }
+);
+const ChatThemePanel = dynamic(
+  () =>
+    import("@/components/chat/chat-theme-panel").then((m) => m.ChatThemePanel),
+  { ssr: false }
+);
+const HieeAiChat = dynamic(
+  () => import("@/components/chat/hiee-ai-chat").then((m) => m.HieeAiChat),
+  { ssr: false }
+);
+const ProfilePhotoModal = dynamic(
+  () =>
+    import("@/components/chat/profile-photo-modal").then(
+      (m) => m.ProfilePhotoModal
+    ),
+  { ssr: false }
+);
+const CameraCaptureModal = dynamic(
+  () =>
+    import("@/components/chat/camera-capture-modal").then(
+      (m) => m.CameraCaptureModal
+    ),
+  { ssr: false }
+);
+const DocumentViewerModal = dynamic(
+  () =>
+    import("@/components/chat/document-attachment").then(
+      (m) => m.DocumentViewerModal
+    ),
+  { ssr: false }
+);
+const EmojiPickerPopover = dynamic(
+  () =>
+    import("@/components/chat/emoji-picker").then((m) => m.EmojiPickerPopover),
+  { ssr: false }
+);
+const MediaPreviewModal = dynamic(
+  () =>
+    import("@/components/chat/media-preview-modal").then(
+      (m) => m.MediaPreviewModal
+    ),
+  { ssr: false }
+);
+const WebRtcCallOverlay = dynamic(
+  () =>
+    import("@/components/chat/webrtc-call-overlay").then(
+      (m) => m.WebRtcCallOverlay
+    ),
+  { ssr: false }
+);
 import {
   APP_ACCENT_STORAGE_KEY,
   APP_THEME_STORAGE_KEY,
@@ -49,6 +146,7 @@ import {
   getThemeStyleObject,
 } from "@/lib/chat/themes";
 import {
+  hasSpecificUserSearch,
   loadSavedContacts,
   persistSavedContacts,
   type SavedContact,
@@ -254,6 +352,9 @@ export function ChatWorkspace({
   const supabaseRef = useRef<SupabaseClient | null>(null);
   const onlineUserIdsRef = useRef<Set<string>>(new Set([initialUser.id]));
   const selectedIdRef = useRef<string | null>(selectedId);
+  const soundEnabledRef = useRef(soundEnabled);
+  const mutedThreadIdsRef = useRef(mutedThreadIds);
+  const notifiedMsgIdsRef = useRef<Set<string>>(new Set());
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingExpiryTimersRef = useRef<
     Map<string, ReturnType<typeof setTimeout>>
@@ -272,6 +373,31 @@ export function ChatWorkspace({
   useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    mutedThreadIdsRef.current = mutedThreadIds;
+  }, [mutedThreadIds]);
+
+  useEffect(() => {
+    const handleFirstInteraction = () => {
+      unlockAudioContext();
+      requestNotificationPermissionOnce();
+    };
+    window.addEventListener("pointerdown", handleFirstInteraction, {
+      passive: true,
+    });
+    window.addEventListener("keydown", handleFirstInteraction, {
+      passive: true,
+    });
+    return () => {
+      window.removeEventListener("pointerdown", handleFirstInteraction);
+      window.removeEventListener("keydown", handleFirstInteraction);
+    };
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -396,12 +522,8 @@ export function ChatWorkspace({
       eventName: string,
       payload: Record<string, unknown>
     ) => {
-      await sendUserBroadcast(
-        supabaseRef.current,
-        targetUserId,
-        eventName,
-        payload
-      );
+      const client = supabaseRef.current ?? createSupabaseBrowserClient();
+      await sendUserBroadcast(client, targetUserId, eventName, payload);
     },
     []
   );
@@ -423,6 +545,28 @@ export function ChatWorkspace({
   useEffect(() => {
     webrtcSignalRef.current = webrtc.handleSignalEvent;
   }, [webrtc.handleSignalEvent]);
+
+  // Play outgoing caller tune or incoming call ringtone + phone notification
+  useEffect(() => {
+    if (webrtc.status === "outgoing") {
+      if (!soundEnabled) return;
+      return startCallerTune();
+    }
+
+    if (webrtc.status === "incoming" && webrtc.peer) {
+      notifyIncomingCall({
+        callerName: webrtc.peer.name,
+        callType: webrtc.callType,
+      });
+      const stopRingtone = soundEnabled ? startCallRingtone() : undefined;
+      return () => {
+        stopRingtone?.();
+        cancelIncomingCallNotification();
+      };
+    }
+
+    cancelIncomingCallNotification();
+  }, [webrtc.status, webrtc.peer, webrtc.callType, soundEnabled]);
 
   const activeThread =
     threads.find((t) => t.id === selectedId) ?? threads[0] ?? null;
@@ -575,6 +719,25 @@ export function ChatWorkspace({
         const isViewing = selectedIdRef.current === conversationId;
         if (isViewing && message.sender === "them") {
           void loadMessages(conversationId, true);
+        }
+
+        if (
+          message.sender === "them" &&
+          !notifiedMsgIdsRef.current.has(message.id)
+        ) {
+          notifiedMsgIdsRef.current.add(message.id);
+          if (!mutedThreadIdsRef.current.has(conversationId)) {
+            if (soundEnabledRef.current) {
+              playMessageNotificationSound();
+            }
+            if (document.visibilityState !== "visible" || !isViewing) {
+              notifyIncomingMessage({
+                title: message.senderName,
+                body: message.text,
+                conversationId,
+              });
+            }
+          }
         }
 
         setThreads((prev) => {
@@ -765,6 +928,7 @@ export function ChatWorkspace({
 
     for (const rtcEvent of [
       "webrtc:offer",
+      "webrtc:ringing",
       "webrtc:answer",
       "webrtc:ice-candidate",
       "webrtc:reject",
@@ -837,8 +1001,14 @@ export function ChatWorkspace({
     return () => clearInterval(timer);
   }, [loadMessages, refreshThreads, selectedId, socketConnected]);
 
+  const hasNewChatSearch = hasSpecificUserSearch(newChatQuery);
+  const effectiveDirectoryUsers = hasNewChatSearch ? directoryUsers : [];
+  const effectiveLoadingUsers = hasNewChatSearch && loadingUsers;
+
   useEffect(() => {
-    if (!newChatOpen) return;
+    const trimmed = newChatQuery.trim();
+    if (!newChatOpen || !hasSpecificUserSearch(trimmed)) return;
+
     let active = true;
     const controller = new AbortController();
 
@@ -846,7 +1016,7 @@ export function ChatWorkspace({
       setLoadingUsers(true);
       try {
         const res = await fetch(
-          `/api/chat/users?q=${encodeURIComponent(newChatQuery.trim())}`,
+          `/api/chat/users?q=${encodeURIComponent(trimmed)}`,
           { signal: controller.signal }
         );
         if (!res.ok || !active) return;
@@ -878,6 +1048,9 @@ export function ChatWorkspace({
         }
         lastTypingEmitRef.current = now;
       } else {
+        if (lastTypingEmitRef.current === 0) {
+          return;
+        }
         lastTypingEmitRef.current = 0;
       }
       void sendUserBroadcast(
@@ -977,16 +1150,16 @@ export function ChatWorkspace({
   }
 
   async function sendPayload(text: string, attachment?: AttachmentSendMeta) {
-    if (!activeThread || sending) return;
+    const targetThread = activeThread;
+    if (!targetThread) return;
     const trimmed = text.trim();
     const hasAttachment = Boolean(
       attachment?.attachmentUrl || attachment?.attachmentLabel
     );
     if (!trimmed && !hasAttachment) return;
 
-    setSending(true);
     setSendError(null);
-    emitTyping(false);
+    emitTyping(false, targetThread);
 
     const fallbackText =
       attachment?.attachmentType === "audio"
@@ -998,18 +1171,22 @@ export function ChatWorkspace({
             : "📎 Shared an attachment";
 
     const optimisticId = createTempMessageId();
+    const nowDate = new Date();
+    const optimisticTime = nowDate.toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    const optimisticIso = nowDate.toISOString();
+    const optimisticText = trimmed || fallbackText;
     const optimisticMsg: SerializedMessage = {
       id: optimisticId,
       sender: "me",
       senderId: user.id,
       senderName: "You",
-      text: trimmed || fallbackText,
-      time: new Date().toLocaleTimeString("en-US", {
-        hour: "numeric",
-        minute: "2-digit",
-      }),
-      createdAt: new Date().toISOString(),
-      read: activeThread.isSelf,
+      text: optimisticText,
+      time: optimisticTime,
+      createdAt: optimisticIso,
+      read: targetThread.isSelf,
       reactions: [],
       attachmentLabel: attachment?.attachmentLabel ?? null,
       attachmentType: attachment?.attachmentType ?? null,
@@ -1030,15 +1207,29 @@ export function ChatWorkspace({
     const replyTargetId = replyTo?.id;
     setMessagesByThread((prev) => ({
       ...prev,
-      [activeThread.id]: [...(prev[activeThread.id] ?? []), optimisticMsg],
+      [targetThread.id]: [...(prev[targetThread.id] ?? []), optimisticMsg],
     }));
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === targetThread.id
+          ? {
+            ...t,
+            lastMessageText: optimisticText,
+            lastMessageSenderIsMe: true,
+            lastMessageRead: targetThread.isSelf,
+            lastMessageTime: optimisticTime,
+            updatedAt: optimisticIso,
+          }
+          : t
+      )
+    );
     setDraft("");
     setReplyTo(null);
     setEmojiMenuOpen(false);
 
     try {
       const response = await fetch(
-        `/api/chat/threads/${activeThread.id}/messages`,
+        `/api/chat/threads/${targetThread.id}/messages`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1065,18 +1256,18 @@ export function ChatWorkspace({
 
       const saved = data.message;
       setMessagesByThread((prev) => {
-        const list = prev[activeThread.id] ?? [];
+        const list = prev[targetThread.id] ?? [];
         const hasRealAlready = list.some((m) => m.id === saved.id);
         return {
           ...prev,
-          [activeThread.id]: hasRealAlready
+          [targetThread.id]: hasRealAlready
             ? list.filter((m) => m.id !== optimisticId)
             : list.map((m) => (m.id === optimisticId ? saved : m)),
         };
       });
       setThreads((prev) =>
         prev.map((t) =>
-          t.id === activeThread.id
+          t.id === targetThread.id
             ? {
               ...t,
               lastMessageText: saved.text,
@@ -1091,7 +1282,7 @@ export function ChatWorkspace({
     } catch (err) {
       setMessagesByThread((prev) => ({
         ...prev,
-        [activeThread.id]: (prev[activeThread.id] ?? []).filter(
+        [targetThread.id]: (prev[targetThread.id] ?? []).filter(
           (m) => m.id !== optimisticId
         ),
       }));
@@ -1099,8 +1290,6 @@ export function ChatWorkspace({
       setSendError(
         err instanceof Error ? err.message : "Could not send message."
       );
-    } finally {
-      setSending(false);
     }
   }
 
@@ -2240,6 +2429,7 @@ export function ChatWorkspace({
           currentUserId={user.id}
           onlineUserIds={onlineUserIds}
           appMode={appTheme.mode}
+          threads={threads}
           savedContacts={savedContacts}
           onSaveContact={handleSaveContact}
           showMobileAddContact={showMobileAddContact}
@@ -2688,10 +2878,7 @@ export function ChatWorkspace({
                                     : "text-[var(--chat-text-faint)]"
                                     }`}
                                 >
-                                  {thread.lastMessageRead ||
-                                  onlineUserIds.has(thread.peerId)
-                                    ? "✓✓"
-                                    : "✓"}
+                                  ✓✓
                                 </span>
                               )}
                             <span className="truncate">
@@ -3458,12 +3645,8 @@ export function ChatWorkspace({
                                           }`}
                                       >
                                         {msg.id.startsWith("temp_")
-                                          ? "…"
-                                          : msg.read ||
-                                              activeThread.isSelf ||
-                                              onlineUserIds.has(activeThread.peerId)
-                                            ? "✓✓"
-                                            : "✓"}
+                                          ? "✓"
+                                          : "✓✓"}
                                       </span>
                                     )}
                                   </div>
@@ -3544,14 +3727,8 @@ export function ChatWorkspace({
                                               }`}
                                           >
                                             {msg.id.startsWith("temp_")
-                                              ? "…"
-                                              : msg.read ||
-                                                  activeThread.isSelf ||
-                                                  onlineUserIds.has(
-                                                    activeThread.peerId
-                                                  )
-                                                ? "✓✓"
-                                                : "✓"}
+                                              ? "✓"
+                                              : "✓✓"}
                                           </span>
                                         )}
                                       </div>
@@ -3581,14 +3758,8 @@ export function ChatWorkspace({
                                               }`}
                                           >
                                             {msg.id.startsWith("temp_")
-                                              ? "…"
-                                              : msg.read ||
-                                                  activeThread.isSelf ||
-                                                  onlineUserIds.has(
-                                                    activeThread.peerId
-                                                  )
-                                                ? "✓✓"
-                                                : "✓"}
+                                              ? "✓"
+                                              : "✓✓"}
                                           </span>
                                         )}
                                       </span>
@@ -4359,16 +4530,59 @@ export function ChatWorkspace({
             </form>
 
             <div className="mt-4 max-h-60 space-y-1.5 overflow-y-auto">
-              {loadingUsers ? (
+              {effectiveLoadingUsers ? (
                 <p className="py-6 text-center text-xs text-[var(--chat-text-faint)]">
                   Searching users...
                 </p>
-              ) : directoryUsers.length === 0 ? (
+              ) : !hasNewChatSearch ? (
+                !newChatQuery.trim() &&
+                savedContacts.some((sc) => sc.matchedUserId) ? (
+                  savedContacts
+                    .filter((sc): sc is SavedContact & { matchedUserId: string } =>
+                      Boolean(sc.matchedUserId)
+                    )
+                    .map((person) => (
+                      <button
+                        key={person.id}
+                        type="button"
+                        onClick={() =>
+                          void startChatWith({
+                            recipientId: person.matchedUserId,
+                          })
+                        }
+                        className="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition hover:bg-[var(--chat-surface-hover)]"
+                      >
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#8B2B58] to-[#5A1C46] text-xs font-bold text-white">
+                          <AvatarContent
+                            avatarUrl={null}
+                            name={person.name}
+                            initials={person.name.slice(0, 2).toUpperCase()}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold text-[var(--chat-text)]">
+                            {person.name}
+                          </p>
+                          <p className="truncate text-xs text-[var(--chat-accent-soft)]">
+                            {person.username
+                              ? `@${person.username}`
+                              : person.phoneNumber}
+                          </p>
+                        </div>
+                      </button>
+                    ))
+                ) : (
+                  <p className="py-6 text-center text-xs text-[var(--chat-text-faint)]">
+                    Search by name (2+ characters), @username, exact email, or
+                    phone number (6+ digits) to find someone.
+                  </p>
+                )
+              ) : effectiveDirectoryUsers.length === 0 ? (
                 <p className="py-6 text-center text-xs text-[var(--chat-text-faint)]">
                   No matching registered users found.
                 </p>
               ) : (
-                directoryUsers.map((person) => (
+                effectiveDirectoryUsers.map((person) => (
                   <button
                     key={person.id}
                     type="button"

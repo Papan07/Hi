@@ -9,6 +9,18 @@ export interface SavedContact {
   createdAt: number;
 }
 
+export function hasSpecificUserSearch(rawQuery: string): boolean {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return false;
+  const noAt = trimmed.replace(/^@+/, "");
+  const digits = trimmed.replace(/\D/g, "");
+  const isPureDigits = /^\+?[\d\s()-]+$/.test(trimmed);
+  return (
+    (isPureDigits && digits.length >= 6) ||
+    (!isPureDigits && noAt.length >= 2)
+  );
+}
+
 export function getSavedContactsStorageKey(userId: string): string {
   return `hi_saved_contacts_${userId}`;
 }

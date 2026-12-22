@@ -5,15 +5,17 @@ import { AvatarContent } from "@/components/chat/user-avatar";
 import { getAvatarGradient, getInitials } from "@/lib/chat/avatar";
 import {
   buildSavedContactRecord,
+  hasSpecificUserSearch,
   type SavedContact,
 } from "@/lib/chat/saved-contacts";
-import type { ChatDirectoryUser } from "@/lib/chat/server";
+import type { ChatDirectoryUser, SerializedThread } from "@/lib/chat/server";
 import type { AppThemeMode } from "@/lib/chat/themes";
 
 interface ChatPeoplePanelProps {
   currentUserId: string;
   onlineUserIds: Set<string>;
   appMode: AppThemeMode;
+  threads?: SerializedThread[];
   savedContacts: SavedContact[];
   onSaveContact: (contact: SavedContact) => void;
   showMobileAddContact: boolean;
@@ -31,6 +33,7 @@ export function ChatPeoplePanel({
   currentUserId,
   onlineUserIds,
   appMode,
+  threads = [],
   savedContacts,
   onSaveContact,
   showMobileAddContact,
@@ -39,7 +42,7 @@ export function ChatPeoplePanel({
 }: ChatPeoplePanelProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [users, setUsers] = useState<ChatDirectoryUser[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
 
   // Add new contact form state
   const [firstName, setFirstName] = useState("");
@@ -67,8 +70,15 @@ export function ChatPeoplePanel({
   const firstNameRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
-  // Fetch people list filtered by name, @username, or phone number
+  const trimmedSearch = searchQuery.trim();
+  const hasDirectorySearch = hasSpecificUserSearch(trimmedSearch);
+
+  // Fetch people directory only when the user enters a specific search query
   useEffect(() => {
+    if (!hasDirectorySearch) {
+      return;
+    }
+
     let active = true;
     const controller = new AbortController();
 
@@ -76,7 +86,7 @@ export function ChatPeoplePanel({
       setLoading(true);
       try {
         const res = await fetch(
-          `/api/chat/users?q=${encodeURIComponent(searchQuery.trim())}`,
+          `/api/chat/users?q=${encodeURIComponent(trimmedSearch)}`,
           { signal: controller.signal }
         );
         if (!res.ok || !active) return;
@@ -89,20 +99,22 @@ export function ChatPeoplePanel({
       } finally {
         if (active) setLoading(false);
       }
-    }, 140);
+    }, 160);
 
     return () => {
       active = false;
       clearTimeout(timer);
       controller.abort();
     };
-  }, [searchQuery, currentUserId]);
+  }, [hasDirectorySearch, trimmedSearch, currentUserId]);
+
+  const effectiveLoading = hasDirectorySearch && loading;
 
   // Live lookup in Add New Contact when typing username or phone number
   const cleanLookupUser = usernameInput.trim().replace(/^@+/, "").toLowerCase();
   const cleanLookupDigits = phoneInput.replace(/\D/g, "");
   const hasLookupQuery =
-    cleanLookupUser.length >= 2 || cleanLookupDigits.length >= 4;
+    cleanLookupUser.length >= 2 || cleanLookupDigits.length >= 6;
 
   useEffect(() => {
     if (!hasLookupQuery) {
@@ -159,6 +171,33 @@ export function ChatPeoplePanel({
   const effectiveMatchedUser = hasLookupQuery ? matchedUser : null;
   const effectiveLookupLoading = hasLookupQuery && lookupLoading;
 
+  const threadByPeerId = useMemo(() => {
+    const map = new Map<string, SerializedThread>();
+    for (const thread of threads) {
+      if (!thread.isSelf) {
+        map.set(thread.peerId, thread);
+      }
+    }
+    return map;
+  }, [threads]);
+
+  const savedRegisteredContacts = useMemo(() => {
+    return savedContacts
+      .filter((sc): sc is SavedContact & { matchedUserId: string } =>
+        Boolean(sc.matchedUserId)
+      )
+      .map((sc) => {
+        const thread = threadByPeerId.get(sc.matchedUserId);
+        return {
+          id: sc.matchedUserId,
+          name: sc.name,
+          username: sc.username,
+          phoneNumber: sc.phoneNumber,
+          avatarUrl: thread?.avatarUrl ?? null,
+        };
+      });
+  }, [savedContacts, threadByPeerId]);
+
   const groupedContacts = useMemo(() => {
     const savedByMatchedId = new Map<string, SavedContact>();
     for (const sc of savedContacts) {
@@ -167,7 +206,8 @@ export function ChatPeoplePanel({
       }
     }
 
-    const directoryIds = new Set(users.map((u) => u.id));
+    const searchedUsers = hasDirectorySearch ? users : [];
+    const directoryIds = new Set(searchedUsers.map((u) => u.id));
     const q = searchQuery.trim().toLowerCase();
 
     const allItems: Array<{
@@ -179,7 +219,7 @@ export function ChatPeoplePanel({
       avatarUrl: string | null;
       isRegistered: boolean;
     }> = [
-      ...users.map((u) => {
+      ...searchedUsers.map((u) => {
         const customSaved = savedByMatchedId.get(u.id);
         return {
           id: u.id,
@@ -204,17 +244,24 @@ export function ChatPeoplePanel({
             sc.phoneNumber.replace(/\D/g, "").includes(q.replace(/\D/g, ""))
           );
         })
-        .map((sc) => ({
-          id: sc.matchedUserId || sc.id,
-          name: sc.name,
-          username: sc.username,
-          phoneNumber: sc.phoneNumber,
-          statusNote: sc.matchedUserId
-            ? "Saved contact on Hiee!"
-            : "Saved contact (not on Hiee! yet)",
-          avatarUrl: null,
-          isRegistered: Boolean(sc.matchedUserId),
-        })),
+        .map((sc) => {
+          const thread = sc.matchedUserId
+            ? threadByPeerId.get(sc.matchedUserId)
+            : undefined;
+          return {
+            id: sc.matchedUserId || sc.id,
+            name: sc.name,
+            username: sc.username,
+            phoneNumber: sc.phoneNumber,
+            statusNote:
+              thread?.noteText ??
+              (sc.matchedUserId
+                ? "Saved contact on Hiee!"
+                : "Saved contact (not on Hiee! yet)"),
+            avatarUrl: thread?.avatarUrl ?? null,
+            isRegistered: Boolean(sc.matchedUserId),
+          };
+        }),
     ];
 
     allItems.sort((a, b) => a.name.localeCompare(b.name));
@@ -230,7 +277,7 @@ export function ChatPeoplePanel({
       total: allItems.length,
       groups: Array.from(groups.entries()),
     };
-  }, [users, savedContacts, searchQuery]);
+  }, [hasDirectorySearch, users, savedContacts, searchQuery, threadByPeerId]);
 
   async function handleCopyInviteLink() {
     const inviteUrl = `${window.location.origin}/signup`;
@@ -404,13 +451,25 @@ export function ChatPeoplePanel({
 
         {/* Alphabetical Contacts List */}
         <div className="flex-1 overflow-y-auto px-4 pb-24 md:pb-4">
-          {loading ? (
+          {effectiveLoading ? (
             <p className="py-10 text-center text-xs text-[var(--chat-text-muted)]">
-              Loading directory...
+              Searching directory...
             </p>
           ) : groupedContacts.groups.length === 0 ? (
             <div className="py-10 text-center text-xs text-[var(--chat-text-muted)]">
-              <p>No matching users found.</p>
+              {!trimmedSearch ? (
+                <p>
+                  No saved contacts yet. Save a contact or search above to find
+                  someone.
+                </p>
+              ) : !hasDirectorySearch ? (
+                <p>
+                  Enter at least 2 characters (or 6 digits) to search Hiee!
+                  users.
+                </p>
+              ) : (
+                <p>No matching users found.</p>
+              )}
               <button
                 type="button"
                 onClick={() => onSetShowMobileAddContact(true)}
@@ -887,57 +946,63 @@ export function ChatPeoplePanel({
             </div>
 
             <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
-              {users.map((person) => {
-                const checked = groupSelectedIds.has(person.id);
-                return (
-                  <button
-                    key={person.id}
-                    type="button"
-                    onClick={() =>
-                      setGroupSelectedIds((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(person.id)) next.delete(person.id);
-                        else next.add(person.id);
-                        return next;
-                      })
-                    }
-                    className={`flex w-full items-center justify-between rounded-2xl px-3 py-2 text-left transition ${checked
-                      ? "bg-[var(--chat-surface-strong)]"
-                      : "bg-[var(--chat-surface)] hover:bg-[var(--chat-surface-hover)]"
-                      }`}
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <div
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarGradient(person.id)} text-xs font-bold text-[#232234]`}
-                      >
-                        <AvatarContent
-                          avatarUrl={person.avatarUrl}
-                          name={person.name}
-                          initials={getInitials(person.name)}
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-bold text-[var(--chat-text)]">
-                          {person.name}
-                        </p>
-                        <p className="truncate text-[11px] text-[var(--chat-text-muted)]">
-                          {person.username
-                            ? `@${person.username}`
-                            : person.phoneNumber || person.email}
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${checked
-                        ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)]"
-                        : "border border-[var(--chat-border)]"
+              {savedRegisteredContacts.length === 0 ? (
+                <p className="py-6 text-center text-xs text-[var(--chat-text-muted)]">
+                  Save contacts on Hiee! first to start a multi-chat.
+                </p>
+              ) : (
+                savedRegisteredContacts.map((person) => {
+                  const checked = groupSelectedIds.has(person.id);
+                  return (
+                    <button
+                      key={person.id}
+                      type="button"
+                      onClick={() =>
+                        setGroupSelectedIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(person.id)) next.delete(person.id);
+                          else next.add(person.id);
+                          return next;
+                        })
+                      }
+                      className={`flex w-full items-center justify-between rounded-2xl px-3 py-2 text-left transition ${checked
+                        ? "bg-[var(--chat-surface-strong)]"
+                        : "bg-[var(--chat-surface)] hover:bg-[var(--chat-surface-hover)]"
                         }`}
                     >
-                      {checked ? "✓" : ""}
-                    </span>
-                  </button>
-                );
-              })}
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarGradient(person.id)} text-xs font-bold text-[#232234]`}
+                        >
+                          <AvatarContent
+                            avatarUrl={person.avatarUrl}
+                            name={person.name}
+                            initials={getInitials(person.name)}
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-bold text-[var(--chat-text)]">
+                            {person.name}
+                          </p>
+                          <p className="truncate text-[11px] text-[var(--chat-text-muted)]">
+                            {person.username
+                              ? `@${person.username}`
+                              : person.phoneNumber}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${checked
+                          ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)]"
+                          : "border border-[var(--chat-border)]"
+                          }`}
+                      >
+                        {checked ? "✓" : ""}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
             </div>
 
             <div className="mt-4 flex justify-end gap-2">

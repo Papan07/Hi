@@ -1,4 +1,5 @@
 import { io } from "next/cache";
+import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getAvatarGradient, getInitials } from "@/lib/chat/avatar";
@@ -418,6 +419,63 @@ export async function listUserConversations(
   return threads;
 }
 
+export async function getInitialConversationMessages(
+  conversationId: string,
+  currentUserId: string,
+  peerId: string,
+  unreadCount: number
+): Promise<SerializedMessage[]> {
+  await io();
+
+  const messagesPromise = prisma.message.findMany({
+    where: {
+      conversationId,
+      NOT: { deletedForUserIds: { has: currentUserId } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 80,
+    include: {
+      sender: { select: { id: true, name: true } },
+      replyTo: {
+        select: {
+          id: true,
+          body: true,
+          deletedForEveryoneAt: true,
+          sender: { select: { id: true, name: true } },
+        },
+      },
+    },
+  });
+
+  if (unreadCount > 0) {
+    const [, messages] = await Promise.all([
+      prisma.message.updateMany({
+        where: {
+          conversationId,
+          senderId: { not: currentUserId },
+          readAt: null,
+        },
+        data: { readAt: new Date() },
+      }),
+      messagesPromise,
+    ]);
+
+    if (peerId !== currentUserId) {
+      after(async () => {
+        await emitToUser(peerId, "chat:messages-read", {
+          conversationId,
+          readerId: currentUserId,
+        });
+      });
+    }
+
+    return messages.reverse().map((m) => serializeMessage(m, currentUserId));
+  }
+
+  const messages = await messagesPromise;
+  return messages.reverse().map((m) => serializeMessage(m, currentUserId));
+}
+
 export async function getConversationMessages(
   conversationId: string,
   currentUserId: string
@@ -439,9 +497,11 @@ export async function getConversationMessages(
     const peerId =
       conv.userAId === currentUserId ? conv.userBId : conv.userAId;
     if (peerId !== currentUserId) {
-      await emitToUser(peerId, "chat:messages-read", {
-        conversationId,
-        readerId: currentUserId,
+      after(async () => {
+        await emitToUser(peerId, "chat:messages-read", {
+          conversationId,
+          readerId: currentUserId,
+        });
       });
     }
   }

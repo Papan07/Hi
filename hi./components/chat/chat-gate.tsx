@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { ChatWorkspace } from "@/components/chat/chat-workspace";
 import { findUserProfileById, getSessionPayload } from "@/lib/auth/session";
 import {
-  getConversationMessages,
+  getInitialConversationMessages,
   listUserConversationsWithSelfAvatar,
 } from "@/lib/chat/server";
 
@@ -22,9 +22,14 @@ export async function ChatGate() {
     redirect("/login");
   }
 
-  const firstThreadId = threads[0]?.id ?? null;
-  const initialMessages = firstThreadId
-    ? (await getConversationMessages(firstThreadId, user.id)).messages
+  const firstThread = threads[0] ?? null;
+  const initialMessages = firstThread
+    ? await getInitialConversationMessages(
+        firstThread.id,
+        user.id,
+        firstThread.peerId,
+        firstThread.unreadCount
+      )
     : [];
 
   return (
@@ -39,7 +44,7 @@ export async function ChatGate() {
       }}
       initialStatusNote={user.statusNote}
       initialThreads={threads}
-      initialSelectedId={firstThreadId}
+      initialSelectedId={firstThread?.id ?? null}
       initialMessages={initialMessages}
     />
   );

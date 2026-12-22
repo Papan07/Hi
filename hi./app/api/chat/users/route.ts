@@ -4,6 +4,7 @@ import { handleAuthRouteError } from "@/lib/auth/http";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getCurrentUser } from "@/lib/auth/session";
 import { resolveAvatarUrls } from "@/lib/chat/avatar-server";
+import { hasSpecificUserSearch } from "@/lib/chat/saved-contacts";
 
 export async function GET(request: Request) {
   try {
@@ -16,44 +17,38 @@ export async function GET(request: Request) {
     const rawQ = (searchParams.get("q") ?? "").trim();
     const qNoAt = rawQ.replace(/^@+/, "");
     const digits = rawQ.replace(/\D/g, "");
+    const isPureDigits = /^\+?[\d\s()-]+$/.test(rawQ);
+    const isAtHandle = rawQ.startsWith("@");
+    const isEmailQuery = !isAtHandle && rawQ.includes("@");
 
-    if (!rawQ) {
-      const users = await prisma.user.findMany({
-        orderBy: { name: "asc" },
-        take: 100,
-        select: {
-          id: true,
-          name: true,
-          username: true,
-          email: true,
-          phoneNumber: true,
-          statusNote: true,
-        },
-      });
-      const avatarMap = await resolveAvatarUrls(users.map((u) => u.id));
-      return NextResponse.json({
-        users: users.map((u) => ({
-          ...u,
-          avatarUrl: avatarMap.get(u.id) ?? null,
-        })),
-      });
+    // Never return the full user directory when empty or too broad.
+    if (!hasSpecificUserSearch(rawQ)) {
+      return NextResponse.json({ users: [] });
     }
 
-    const orFilters: Record<string, unknown>[] = [
-      { name: { contains: rawQ, mode: "insensitive" } },
-      { username: { contains: qNoAt || rawQ, mode: "insensitive" } },
-      { email: { contains: rawQ, mode: "insensitive" } },
-      { phoneNumber: { contains: rawQ, mode: "insensitive" } },
-    ];
+    const orFilters: Record<string, unknown>[] = [];
 
-    if (digits.length >= 3) {
-      orFilters.push({ phoneNumber: { contains: digits.slice(-4) } });
+    if (isEmailQuery) {
+      // Only match exact email so domain fragments like "@gmail.com" cannot enumerate users.
+      orFilters.push({ email: { equals: rawQ, mode: "insensitive" } });
+    } else if (isAtHandle) {
+      orFilters.push({ username: { contains: qNoAt, mode: "insensitive" } });
+    } else if (isPureDigits) {
+      orFilters.push({ phoneNumber: { contains: digits.slice(-6) } });
+    } else {
+      orFilters.push(
+        { name: { contains: rawQ, mode: "insensitive" } },
+        { username: { contains: qNoAt, mode: "insensitive" } }
+      );
+      if (digits.length >= 6) {
+        orFilters.push({ phoneNumber: { contains: digits.slice(-6) } });
+      }
     }
 
     const candidates = await prisma.user.findMany({
       where: { OR: orFilters },
       orderBy: { name: "asc" },
-      take: 60,
+      take: 25,
       select: {
         id: true,
         name: true,
@@ -69,20 +64,25 @@ export async function GET(request: Request) {
 
     const users = candidates
       .filter((u) => {
-        const matchesText =
+        if (isEmailQuery) {
+          return u.email.toLowerCase() === qLower;
+        }
+        if (isAtHandle) {
+          return u.username?.toLowerCase().includes(qNoAtLower) ?? false;
+        }
+        if (isPureDigits) {
+          return u.phoneNumber.replace(/\D/g, "").includes(digits);
+        }
+        const matchesNameOrUsername =
           u.name.toLowerCase().includes(qLower) ||
-          (u.username?.toLowerCase().includes(qNoAtLower) ?? false) ||
-          u.email.toLowerCase().includes(qLower) ||
-          u.phoneNumber.toLowerCase().includes(qLower);
-
-        if (matchesText) return true;
-        if (digits.length >= 3) {
-          const uDigits = u.phoneNumber.replace(/\D/g, "");
-          return uDigits.includes(digits);
+          (u.username?.toLowerCase().includes(qNoAtLower) ?? false);
+        if (matchesNameOrUsername) return true;
+        if (digits.length >= 6) {
+          return u.phoneNumber.replace(/\D/g, "").includes(digits);
         }
         return false;
       })
-      .slice(0, 30);
+      .slice(0, 10);
 
     const avatarMap = await resolveAvatarUrls(users.map((u) => u.id));
     return NextResponse.json({
