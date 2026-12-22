@@ -49,14 +49,14 @@ export function ChatCallsPanel({
   const mergedEntries: Array<
     CallLogEntry & { isCallableContact?: boolean; thread?: SerializedThread }
   > = [
-    ...callLogs.map((entry) => ({
-      ...entry,
-      thread: directThreads.find(
-        (t) => t.peerId === entry.peerId || t.id === entry.threadId
-      ),
-    })),
-    ...(filter === "all"
-      ? directThreads
+      ...callLogs.map((entry) => ({
+        ...entry,
+        thread: directThreads.find(
+          (t) => t.peerId === entry.peerId || t.id === entry.threadId
+        ),
+      })),
+      ...(filter === "all"
+        ? directThreads
           .filter((t) => !loggedPeerIds.has(t.peerId))
           .map((t) => ({
             id: `contact-${t.id}`,
@@ -72,8 +72,8 @@ export function ChatCallsPanel({
             isCallableContact: true,
             thread: t,
           }))
-      : []),
-  ];
+        : []),
+    ];
 
   const q = searchQuery.trim().toLowerCase();
   const visibleEntries = mergedEntries.filter((item) => {
@@ -113,12 +113,12 @@ export function ChatCallsPanel({
     <>
       {/* Column 2: Calls List Card */}
       <section
-        className={`relative flex h-full w-full shrink-0 flex-col overflow-hidden bg-[var(--chat-panel-bg,var(--chat-bg))] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:w-[310px] md:rounded-[26px] xl:w-[345px] ${
+        className={`relative flex h-full w-full shrink-0 flex-col overflow-hidden bg-[var(--chat-panel-bg,var(--chat-bg))] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:w-[256px] md:rounded-[26px] lg:w-[295px] xl:w-[345px] ${
           showMobileDetail ? "hidden md:flex" : "flex"
         }`}
       >
         {/* Header Row: "Calls" + All / Missed pills */}
-        <div className="flex items-center justify-between px-5 pt-5 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-5 pb-3 sm:px-5">
           <h1 className="text-[22px] font-bold tracking-tight text-[var(--chat-text)]">
             Calls
           </h1>
@@ -127,22 +127,20 @@ export function ChatCallsPanel({
             <button
               type="button"
               onClick={() => setFilter("all")}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                filter === "all"
-                  ? "bg-[var(--chat-active-row)] text-[var(--chat-text)] shadow-xs"
-                  : "bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-              }`}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${filter === "all"
+                ? "bg-[var(--chat-active-row)] text-[var(--chat-text)] shadow-xs"
+                : "bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                }`}
             >
               All
             </button>
             <button
               type="button"
               onClick={() => setFilter("missed")}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                filter === "missed"
-                  ? "bg-[var(--chat-active-row)] text-[var(--chat-text)] shadow-xs"
-                  : "bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-              }`}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${filter === "missed"
+                ? "bg-[var(--chat-active-row)] text-[var(--chat-text)] shadow-xs"
+                : "bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                }`}
             >
               Missed
             </button>
@@ -182,13 +180,12 @@ export function ChatCallsPanel({
               const isSelected = selectedPeerId === entry.peerId;
               const subtitleText = entry.isCallableContact
                 ? entry.timeLabel
-                : `${
-                    entry.direction === "incoming"
-                      ? "Incoming"
-                      : entry.direction === "missed"
-                        ? "Missed"
-                        : "Outgoing"
-                  } · ${entry.timeLabel}`;
+                : `${entry.direction === "incoming"
+                  ? "Incoming"
+                  : entry.direction === "missed"
+                    ? "Missed"
+                    : "Outgoing"
+                } · ${entry.timeLabel}`;
 
               return (
                 <div
@@ -206,11 +203,10 @@ export function ChatCallsPanel({
                       onSetShowMobileDetail(true);
                     }
                   }}
-                  className={`flex cursor-pointer items-center justify-between gap-3 rounded-2xl px-2.5 py-2.5 transition ${
-                    isSelected
-                      ? "bg-[var(--chat-active-row)]"
-                      : "hover:bg-[var(--chat-surface-hover)]"
-                  }`}
+                  className={`flex cursor-pointer items-center justify-between gap-3 rounded-2xl px-2.5 py-2.5 transition ${isSelected
+                    ? "bg-[var(--chat-active-row)]"
+                    : "hover:bg-[var(--chat-surface-hover)]"
+                    }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <div
@@ -220,20 +216,18 @@ export function ChatCallsPanel({
                     </div>
                     <div className="min-w-0">
                       <p
-                        className={`truncate text-sm font-bold ${
-                          isMissed
-                            ? "text-[#9B472B]"
-                            : "text-[var(--chat-text)]"
-                        }`}
+                        className={`truncate text-sm font-bold ${isMissed
+                          ? "text-[#9B472B]"
+                          : "text-[var(--chat-text)]"
+                          }`}
                       >
                         {entry.name}
                       </p>
                       <p
-                        className={`truncate text-xs ${
-                          isMissed
-                            ? "font-medium text-[#9B472B]"
-                            : "text-[var(--chat-text-muted)]"
-                        }`}
+                        className={`truncate text-xs ${isMissed
+                          ? "font-medium text-[#9B472B]"
+                          : "text-[var(--chat-text-muted)]"
+                          }`}
                       >
                         {subtitleText}
                       </p>
@@ -242,9 +236,8 @@ export function ChatCallsPanel({
 
                   <button
                     type="button"
-                    aria-label={`${
-                      entry.callType === "video" ? "Video" : "Voice"
-                    } call ${entry.name}`}
+                    aria-label={`${entry.callType === "video" ? "Video" : "Voice"
+                      } call ${entry.name}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       setSelectedPeerId(entry.peerId);
@@ -300,9 +293,8 @@ export function ChatCallsPanel({
 
       {/* Column 3: Start a Call Card */}
       <section
-        className={`relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--chat-panel-bg,var(--chat-bg))] p-6 shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:rounded-[26px] md:p-8 ${
-          showMobileDetail ? "flex" : "hidden md:flex"
-        }`}
+        className={`relative flex h-full min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--chat-panel-bg,var(--chat-bg))] p-6 shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:rounded-[26px] md:p-8 ${showMobileDetail ? "flex" : "hidden md:flex"
+          }`}
       >
         {/* Mobile Back Header */}
         <div className="mb-4 flex items-center gap-2 md:hidden">
@@ -352,22 +344,19 @@ export function ChatCallsPanel({
                     className="group flex flex-col items-center gap-2 text-center focus:outline-none"
                   >
                     <div
-                      className={`flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br ${
-                        contact.avatarBg || getAvatarGradient(contact.peerId)
-                      } text-sm font-bold text-[#232234] transition ${
-                        selected
+                      className={`flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br ${contact.avatarBg || getAvatarGradient(contact.peerId)
+                        } text-sm font-bold text-[#232234] transition ${selected
                           ? "ring-2 ring-[var(--chat-accent)] ring-offset-2 ring-offset-[var(--chat-panel-bg,var(--chat-bg))]"
                           : "group-hover:scale-105"
-                      }`}
+                        }`}
                     >
                       {contact.initials}
                     </div>
                     <span
-                      className={`max-w-16 truncate text-xs ${
-                        selected
-                          ? "font-bold text-[var(--chat-text)]"
-                          : "font-medium text-[var(--chat-text-muted)]"
-                      }`}
+                      className={`max-w-16 truncate text-xs ${selected
+                        ? "font-bold text-[var(--chat-text)]"
+                        : "font-medium text-[var(--chat-text-muted)]"
+                        }`}
                     >
                       {firstName}
                     </span>

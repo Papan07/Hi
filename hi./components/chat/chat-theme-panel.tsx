@@ -168,11 +168,10 @@ export function ChatThemePanel({
                       setDraftModeChoice("Light");
                       setDraftAccent(null);
                     }}
-                    className={`rounded-2xl bg-[var(--chat-panel-bg,#FFFFFF)] p-2.5 text-left transition ${
-                      isSelected
-                        ? "border-2 border-[#36558F] shadow-xs"
-                        : "border border-[var(--chat-border)] hover:border-[var(--chat-text-faint)]"
-                    }`}
+                    className={`rounded-2xl bg-[var(--chat-panel-bg,#FFFFFF)] p-2.5 text-left transition ${isSelected
+                      ? "border-2 border-[#36558F] shadow-xs"
+                      : "border border-[var(--chat-border)] hover:border-[var(--chat-text-faint)]"
+                      }`}
                   >
                     <div
                       style={{ background: card.previewBg }}
@@ -212,11 +211,10 @@ export function ChatThemePanel({
                       );
                       setDraftAccent(null);
                     }}
-                    className={`rounded-2xl bg-[var(--chat-panel-bg,#FFFFFF)] p-2.5 text-left transition ${
-                      isSelected
-                        ? "border-2 border-[#36558F] shadow-xs"
-                        : "border border-[var(--chat-border)] hover:border-[var(--chat-text-faint)]"
-                    }`}
+                    className={`rounded-2xl bg-[var(--chat-panel-bg,#FFFFFF)] p-2.5 text-left transition ${isSelected
+                      ? "border-2 border-[#36558F] shadow-xs"
+                      : "border border-[var(--chat-border)] hover:border-[var(--chat-text-faint)]"
+                      }`}
                   >
                     <div
                       style={{ background: card.previewBg }}
@@ -258,11 +256,10 @@ export function ChatThemePanel({
                     title={opt.label}
                     onClick={() => setDraftAccent(opt.color)}
                     style={{ background: opt.color }}
-                    className={`h-9 w-9 rounded-full transition hover:scale-105 ${
-                      selected
-                        ? "ring-2 ring-[#232234] ring-offset-2 ring-offset-[var(--chat-panel-bg,#FFFFFF)]"
-                        : ""
-                    }`}
+                    className={`h-9 w-9 rounded-full transition hover:scale-105 ${selected
+                      ? "ring-2 ring-[#232234] ring-offset-2 ring-offset-[var(--chat-panel-bg,#FFFFFF)]"
+                      : ""
+                      }`}
                   />
                 );
               })}
@@ -282,11 +279,10 @@ export function ChatThemePanel({
                     key={modeLabel}
                     type="button"
                     onClick={() => handleSelectMode(modeLabel)}
-                    className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-                      active
-                        ? "bg-[var(--chat-surface-strong)] text-[var(--chat-text)]"
-                        : "bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:text-[var(--chat-text)]"
-                    }`}
+                    className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${active
+                      ? "bg-[var(--chat-surface-strong)] text-[var(--chat-text)]"
+                      : "bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:text-[var(--chat-text)]"
+                      }`}
                   >
                     {modeLabel}
                   </button>
@@ -296,7 +292,7 @@ export function ChatThemePanel({
           </div>
 
           {/* Text size slider */}
-          <div className="mt-6 pb-20 md:pb-2">
+          <div className="mt-6 pb-20 lg:pb-2">
             <div className="mb-2 flex items-center justify-between sm:max-w-xs">
               <p className="text-xs font-bold text-[var(--chat-text)]">
                 Text size
@@ -325,8 +321,8 @@ export function ChatThemePanel({
               />
             </div>
 
-            {/* Mobile Apply Theme Button */}
-            <div className="mt-6 md:hidden">
+            {/* Mobile & Tablet Apply Theme Button */}
+            <div className="mt-6 lg:hidden">
               <button
                 type="button"
                 onClick={handleApply}
@@ -341,7 +337,7 @@ export function ChatThemePanel({
       </section>
 
       {/* Right Column: Live Preview Card (matching design/theme.png) */}
-      <aside className="hidden h-full w-[260px] shrink-0 flex-col justify-between overflow-hidden rounded-[26px] bg-[var(--chat-panel-bg,var(--chat-bg))] p-5 shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:flex xl:w-[295px]">
+      <aside className="hidden h-full w-[260px] shrink-0 flex-col justify-between overflow-hidden rounded-[26px] bg-[var(--chat-panel-bg,var(--chat-bg))] p-5 shadow-[0_12px_32px_rgba(35,34,52,0.06)] lg:flex xl:w-[295px]">
         <div className="flex min-h-0 flex-1 flex-col">
           <h2 className="mb-3 text-base font-extrabold tracking-tight text-[var(--chat-text)]">
             Preview

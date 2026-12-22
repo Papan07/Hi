@@ -223,7 +223,7 @@ export function ChatStatusPanel({
     <>
       {/* Middle Column: Status List Card (addsts.png left card on desktop, sts1.png on mobile) */}
       <section
-        className={`relative flex h-full w-full shrink-0 flex-col overflow-hidden bg-[var(--chat-bg)] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:w-[270px] md:rounded-[26px] md:bg-[var(--chat-panel-bg,var(--chat-bg))] xl:w-[300px] ${showMobileViewer ? "hidden md:flex" : "flex"
+        className={`relative flex h-full w-full shrink-0 flex-col overflow-hidden bg-[var(--chat-bg)] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:w-[240px] md:rounded-[26px] md:bg-[var(--chat-panel-bg,var(--chat-bg))] lg:w-[270px] xl:w-[300px] ${showMobileViewer ? "hidden md:flex" : "flex"
           }`}
       >
         {/* Header: "Status" + mobile top-right camera button (sts1.png) */}

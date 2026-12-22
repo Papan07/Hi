@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { ResponsiveAuthLayout } from "@/components/responsive-auth-layout";
 import { getCurrentUser } from "@/lib/auth/session";
 
@@ -15,6 +16,10 @@ export async function AuthSessionGate({
     searchParams ?? Promise.resolve(undefined),
   ]);
 
+  if (user) {
+    redirect("/chat");
+  }
+
   const queryMode = resolvedSearchParams?.mode;
   const resolvedMode =
     queryMode === "login" || queryMode === "signup" || queryMode === "reset"
@@ -24,17 +29,7 @@ export async function AuthSessionGate({
   return (
     <ResponsiveAuthLayout
       initialMode={resolvedMode}
-      initialUser={
-        user
-          ? {
-              id: user.id,
-              username: user.username,
-              name: user.name,
-              email: user.email,
-              phoneNumber: user.phoneNumber,
-            }
-          : null
-      }
+      initialUser={null}
     />
   );
 }

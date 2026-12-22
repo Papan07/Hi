@@ -1882,9 +1882,9 @@ export function ChatWorkspace({
         onToggleCamera={webrtc.toggleCamera}
       />
 
-      {/* 1. Desktop Plum Navigation Sidebar */}
+      {/* 1. Desktop & Tablet Plum Navigation Sidebar (icon rail on md, full sidebar on lg+) */}
       <aside
-        className={`relative z-30 hidden w-[224px] shrink-0 flex-col justify-between rounded-[26px] bg-[var(--chat-rail-bg)] p-4 text-white shadow-[0_14px_34px_rgba(35,34,52,0.14)] xl:w-[240px] ${showDesktopSidebar ? "md:flex" : "md:hidden"
+        className={`relative z-30 hidden shrink-0 flex-col justify-between rounded-[26px] bg-[var(--chat-rail-bg)] text-white shadow-[0_14px_34px_rgba(35,34,52,0.14)] md:w-[76px] md:p-2.5 lg:w-[216px] lg:p-4 xl:w-[240px] ${showDesktopSidebar ? "md:flex" : "md:hidden"
           }`}
       >
         {/* Subtle decorative curve clipped inside its own rounded layer */}
@@ -1895,7 +1895,7 @@ export function ChatWorkspace({
           <div className="absolute -top-8 -right-8 h-32 w-32 rounded-full bg-white/[0.08]" />
         </div>
 
-        <div className="relative z-10 flex flex-col">
+        <div className="relative z-10 flex flex-col items-center lg:items-stretch">
           {/* Actual Hiee! Logo without background box */}
           <button
             type="button"
@@ -1904,23 +1904,29 @@ export function ChatWorkspace({
               setActiveTab("all");
             }}
             aria-label="Hiee! Chat Home"
-            className="-ml-1 w-fit text-left transition hover:opacity-95"
+            className="w-fit text-left transition hover:opacity-95 lg:-ml-1"
           >
-            <BrandLogo size="2xl" surface="plain" tone="light" />
+            <BrandLogo
+              size="sm"
+              surface="plain"
+              tone="light"
+              className="lg:[&_img]:h-20"
+            />
           </button>
-          <p className="mt-1 px-1 text-xs font-medium text-white/75">
+          <p className="mt-1 hidden px-1 text-xs font-medium text-white/75 lg:block">
             Chat beyond limits ✨
           </p>
 
           {/* Primary Navigation Items */}
-          <nav className="mt-6 flex flex-col gap-1.5">
+          <nav className="mt-5 flex w-full flex-col gap-1.5 lg:mt-6">
             <button
               type="button"
               onClick={() => {
                 setNavSection("chats");
                 setActiveTab("all");
               }}
-              className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${navSection === "chats"
+              title="Chats"
+              className={`relative flex w-full items-center justify-center rounded-2xl p-2.5 text-sm font-semibold transition lg:justify-between lg:px-3.5 lg:py-2.5 ${navSection === "chats"
                 ? "bg-white/15 text-white shadow-xs"
                 : "text-white/80 hover:bg-white/10 hover:text-white"
                 }`}
@@ -1929,7 +1935,7 @@ export function ChatWorkspace({
                 <svg
                   aria-hidden="true"
                   viewBox="0 0 24 24"
-                  className="h-4.5 w-4.5"
+                  className="h-5 w-5 lg:h-4.5 lg:w-4.5"
                   fill="none"
                   stroke="currentColor"
                   strokeWidth="2"
@@ -1938,10 +1944,10 @@ export function ChatWorkspace({
                 >
                   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                 </svg>
-                <span>Chats</span>
+                <span className="hidden lg:inline">Chats</span>
               </span>
               {totalUnread > 0 && (
-                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#B54E37] px-1.5 text-[11px] font-bold text-white">
+                <span className="absolute top-1.5 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#B54E37] px-1 text-[10px] font-bold text-white lg:static lg:h-5 lg:min-w-5 lg:px-1.5 lg:text-[11px]">
                   {totalUnread}
                 </span>
               )}
@@ -1954,7 +1960,8 @@ export function ChatWorkspace({
                 setShowMobileAddContact(false);
                 setShowDesktopProfile(false);
               }}
-              className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${navSection === "people"
+              title="People"
+              className={`flex w-full items-center justify-center gap-3 rounded-2xl p-2.5 text-sm font-semibold transition lg:justify-start lg:px-3.5 lg:py-2.5 ${navSection === "people"
                 ? "bg-[var(--chat-accent)] text-white shadow-xs"
                 : "text-white/80 hover:bg-white/10 hover:text-white"
                 }`}
@@ -1962,7 +1969,7 @@ export function ChatWorkspace({
               <svg
                 aria-hidden="true"
                 viewBox="0 0 24 24"
-                className="h-4.5 w-4.5"
+                className="h-5 w-5 lg:h-4.5 lg:w-4.5"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -1974,7 +1981,7 @@ export function ChatWorkspace({
                 <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
                 <path d="M16 3.13a4 4 0 0 1 0 7.75" />
               </svg>
-              <span>People</span>
+              <span className="hidden lg:inline">People</span>
             </button>
 
             <button
@@ -1984,7 +1991,8 @@ export function ChatWorkspace({
                 setShowMobileCallsDetail(false);
                 setShowDesktopProfile(false);
               }}
-              className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${navSection === "calls"
+              title="Calls"
+              className={`flex w-full items-center justify-center gap-3 rounded-2xl p-2.5 text-sm font-semibold transition lg:justify-start lg:px-3.5 lg:py-2.5 ${navSection === "calls"
                 ? "bg-[var(--chat-accent)] text-white shadow-xs"
                 : "text-white/80 hover:bg-white/10 hover:text-white"
                 }`}
@@ -1992,7 +2000,7 @@ export function ChatWorkspace({
               <svg
                 aria-hidden="true"
                 viewBox="0 0 24 24"
-                className="h-4.5 w-4.5"
+                className="h-5 w-5 lg:h-4.5 lg:w-4.5"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -2001,7 +2009,7 @@ export function ChatWorkspace({
               >
                 <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
               </svg>
-              <span>Calls</span>
+              <span className="hidden lg:inline">Calls</span>
             </button>
 
             <button
@@ -2011,7 +2019,8 @@ export function ChatWorkspace({
                 setShowMobileStatusViewer(false);
                 setShowDesktopProfile(false);
               }}
-              className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${navSection === "updates"
+              title="Status"
+              className={`flex w-full items-center justify-center gap-3 rounded-2xl p-2.5 text-sm font-semibold transition lg:justify-start lg:px-3.5 lg:py-2.5 ${navSection === "updates"
                 ? "bg-[var(--chat-accent)] text-white shadow-xs"
                 : "text-white/80 hover:bg-white/10 hover:text-white"
                 }`}
@@ -2019,7 +2028,7 @@ export function ChatWorkspace({
               <svg
                 aria-hidden="true"
                 viewBox="0 0 24 24"
-                className="h-4.5 w-4.5"
+                className="h-5 w-5 lg:h-4.5 lg:w-4.5"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -2028,7 +2037,7 @@ export function ChatWorkspace({
               >
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
               </svg>
-              <span>Status</span>
+              <span className="hidden lg:inline">Status</span>
             </button>
 
             <button
@@ -2038,7 +2047,8 @@ export function ChatWorkspace({
                 setShowMobileSettingsDetail(false);
                 setShowDesktopProfile(false);
               }}
-              className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${navSection === "settings" || navSection === "theme"
+              title="Settings"
+              className={`flex w-full items-center justify-center gap-3 rounded-2xl p-2.5 text-sm font-semibold transition lg:justify-start lg:px-3.5 lg:py-2.5 ${navSection === "settings" || navSection === "theme"
                 ? "bg-[var(--chat-accent)] text-white shadow-xs"
                 : "text-white/80 hover:bg-white/10 hover:text-white"
                 }`}
@@ -2046,7 +2056,7 @@ export function ChatWorkspace({
               <svg
                 aria-hidden="true"
                 viewBox="0 0 24 24"
-                className="h-4.5 w-4.5"
+                className="h-5 w-5 lg:h-4.5 lg:w-4.5"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -2063,14 +2073,14 @@ export function ChatWorkspace({
                 <line x1="9" y1="8" x2="15" y2="8" />
                 <line x1="17" y1="16" x2="23" y2="16" />
               </svg>
-              <span>Settings</span>
+              <span className="hidden lg:inline">Settings</span>
             </button>
           </nav>
         </div>
 
         {/* Bottom Theme Card + User Profile Row */}
         <div className="relative z-10 flex flex-col gap-3">
-          <div className="rounded-[22px] bg-[var(--chat-promo-bg,#376355)] p-4 text-white shadow-sm">
+          <div className="hidden rounded-[22px] bg-[var(--chat-promo-bg,#376355)] p-4 text-white shadow-sm lg:block">
             <p className="text-sm font-bold tracking-tight">Chat Themes</p>
             <p className="mt-1 text-xs leading-snug text-white/80">
               More styles for better chats.
@@ -2087,14 +2097,14 @@ export function ChatWorkspace({
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-2 rounded-2xl px-1.5 py-1 transition hover:bg-white/10">
+          <div className="flex items-center justify-center gap-2 rounded-2xl px-1 py-1 transition hover:bg-white/10 lg:justify-between lg:px-1.5">
             <button
               type="button"
               onClick={() => {
                 setDesktopProfileMode("self");
                 setShowDesktopProfile(true);
               }}
-              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+              className="flex min-w-0 items-center gap-2.5 text-left lg:flex-1"
             >
               <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#DCD9F8] text-xs font-bold text-[#2B267D]">
                 {user.avatarUrl ? (
@@ -2117,7 +2127,7 @@ export function ChatWorkspace({
                     }`}
                 />
               </div>
-              <div className="min-w-0">
+              <div className="hidden min-w-0 lg:block">
                 <p className="truncate text-xs font-bold text-white">
                   {user.name}
                 </p>
@@ -2127,18 +2137,20 @@ export function ChatWorkspace({
               </div>
             </button>
 
-            <ChatTopMenu
-              user={user}
-              onUserUpdated={setUser}
-              soundEnabled={soundEnabled}
-              onToggleSound={() => setSoundEnabled((prev) => !prev)}
-              onMarkAllRead={handleMarkAllRead}
-              appThemeId={appThemeId}
-              onSelectAppTheme={handleSelectAppTheme}
-              onOpenModal={handleOpenMenuModal}
-              menuDirection="up"
-              triggerClassName="h-8 w-8 text-white/80 hover:bg-white/15 hover:text-white"
-            />
+            <div className="hidden lg:block">
+              <ChatTopMenu
+                user={user}
+                onUserUpdated={setUser}
+                soundEnabled={soundEnabled}
+                onToggleSound={() => setSoundEnabled((prev) => !prev)}
+                onMarkAllRead={handleMarkAllRead}
+                appThemeId={appThemeId}
+                onSelectAppTheme={handleSelectAppTheme}
+                onOpenModal={handleOpenMenuModal}
+                menuDirection="up"
+                triggerClassName="h-8 w-8 text-white/80 hover:bg-white/15 hover:text-white"
+              />
+            </div>
           </div>
         </div>
       </aside>
@@ -2254,7 +2266,7 @@ export function ChatWorkspace({
         <>
           {/* 2. Conversation List Card */}
           <section
-            className={`relative flex h-full w-full shrink-0 flex-col overflow-hidden bg-[var(--chat-panel-bg,var(--chat-bg))] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:w-[310px] md:rounded-[26px] xl:w-[345px] ${mobileShowChat || showMobileProfileScreen
+            className={`relative flex h-full w-full shrink-0 flex-col overflow-hidden bg-[var(--chat-panel-bg,var(--chat-bg))] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:w-[256px] md:rounded-[26px] lg:w-[295px] xl:w-[345px] ${mobileShowChat || showMobileProfileScreen
               ? showDesktopSidebar
                 ? "hidden md:flex"
                 : "hidden"
@@ -2348,7 +2360,7 @@ export function ChatWorkspace({
 
             {/* Filter Pill Chips (3 clean pills matching mockup) */}
             {navSection !== "calls" && navSection !== "updates" && (
-              <div className="relative z-10 flex items-center gap-2.5 px-4 pt-0.5 pb-4">
+              <div className="relative z-10 flex items-center gap-2 overflow-x-auto px-4 pt-0.5 pb-4 sm:gap-2.5">
                 {(
                   [
                     { id: "all", label: `All ${threads.length}` },
@@ -2711,8 +2723,8 @@ export function ChatWorkspace({
             {activeThread ? (
               <>
                 {/* Top Frosted Chat Header */}
-                <header className="relative z-20 flex h-[76px] shrink-0 items-center justify-between border-b border-[var(--chat-border)]/70 bg-[var(--chat-header-bg)] px-3.5 text-[var(--chat-text)] backdrop-blur-md sm:px-6">
-                  <div className="flex min-w-0 items-center gap-2.5">
+                <header className="relative z-20 flex h-[70px] shrink-0 items-center justify-between gap-2 border-b border-[var(--chat-border)]/70 bg-[var(--chat-header-bg)] px-2.5 text-[var(--chat-text)] backdrop-blur-md sm:h-[76px] sm:px-6">
+                  <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
                     {!showDesktopSidebar && (
                       <button
                         type="button"
@@ -2803,18 +2815,18 @@ export function ChatWorkspace({
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
                     <button
                       type="button"
                       onClick={() => handleCallClick("video")}
                       aria-label="WebRTC video call"
                       title="Video Call (WebRTC)"
-                      className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--chat-header-btn-bg,var(--chat-surface))] text-[var(--chat-text)] shadow-[0_2px_8px_rgba(35,34,52,0.06)] transition hover:opacity-85"
+                      className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--chat-header-btn-bg,var(--chat-surface))] text-[var(--chat-text)] shadow-[0_2px_8px_rgba(35,34,52,0.06)] transition hover:opacity-85 sm:h-10 sm:w-10"
                     >
                       <svg
                         aria-hidden="true"
                         viewBox="0 0 24 24"
-                        className="h-4.5 w-4.5"
+                        className="h-4 w-4 sm:h-4.5 sm:w-4.5"
                         fill="none"
                         stroke="currentColor"
                         strokeWidth="2"
@@ -2831,7 +2843,7 @@ export function ChatWorkspace({
                       onClick={() => handleCallClick("audio")}
                       aria-label="WebRTC audio call"
                       title="Audio Call (WebRTC)"
-                      className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--chat-header-btn-bg,var(--chat-surface))] text-[var(--chat-text)] shadow-[0_2px_8px_rgba(35,34,52,0.06)] transition hover:opacity-85"
+                      className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--chat-header-btn-bg,var(--chat-surface))] text-[var(--chat-text)] shadow-[0_2px_8px_rgba(35,34,52,0.06)] transition hover:opacity-85 sm:h-10 sm:w-10"
                     >
                       <svg
                         aria-hidden="true"
@@ -3833,7 +3845,7 @@ export function ChatWorkspace({
                         />
                       )}
 
-                      <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-[var(--chat-border)] bg-[var(--chat-panel-bg,var(--chat-surface))] py-1.5 pr-1.5 pl-3 shadow-[0_8px_24px_rgba(35,34,52,0.10)] focus-within:ring-2 focus-within:ring-[var(--chat-accent)]/25">
+                      <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full border border-[var(--chat-border)] bg-[var(--chat-panel-bg,var(--chat-surface))] py-1.5 pr-1.5 pl-2.5 shadow-[0_8px_24px_rgba(35,34,52,0.10)] focus-within:ring-2 focus-within:ring-[var(--chat-accent)]/25 sm:gap-1.5 sm:pl-3">
                         <button
                           type="button"
                           onClick={() => setEmojiMenuOpen((prev) => !prev)}
@@ -3876,12 +3888,12 @@ export function ChatWorkspace({
                           onClick={() => fileInputRef.current?.click()}
                           aria-label="Send media or file"
                           title="Send Photo, Video, or File"
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-50"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-50 sm:h-9 sm:w-9"
                         >
                           <svg
                             aria-hidden="true"
                             viewBox="0 0 24 24"
-                            className="h-4.5 w-4.5"
+                            className="h-4 w-4 sm:h-4.5 sm:w-4.5"
                             fill="none"
                             stroke="currentColor"
                             strokeWidth="2"
@@ -3898,12 +3910,12 @@ export function ChatWorkspace({
                           onClick={() => setCameraOpen(true)}
                           aria-label="Open camera to take photo"
                           title="Take Photo with Camera"
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-50"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-50 sm:h-9 sm:w-9"
                         >
                           <svg
                             aria-hidden="true"
                             viewBox="0 0 24 24"
-                            className="h-4.5 w-4.5"
+                            className="h-4 w-4 sm:h-4.5 sm:w-4.5"
                             fill="none"
                             stroke="currentColor"
                             strokeWidth="2"
@@ -3920,7 +3932,7 @@ export function ChatWorkspace({
                             type="submit"
                             disabled={sending}
                             aria-label="Send message"
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white shadow-sm transition hover:bg-[var(--chat-accent-hover)] active:scale-95 disabled:opacity-60"
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white shadow-sm transition hover:bg-[var(--chat-accent-hover)] active:scale-95 disabled:opacity-60 sm:h-10 sm:w-10"
                           >
                             <svg
                               aria-hidden="true"
@@ -3938,7 +3950,7 @@ export function ChatWorkspace({
                             onClick={() => void startVoiceRecording()}
                             aria-label="Record voice message"
                             title="Record Voice Message"
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white shadow-sm transition hover:bg-[var(--chat-accent-hover)] active:scale-95 disabled:opacity-60"
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white shadow-sm transition hover:bg-[var(--chat-accent-hover)] active:scale-95 disabled:opacity-60 sm:h-10 sm:w-10"
                           >
                             <svg
                               aria-hidden="true"
@@ -3968,9 +3980,9 @@ export function ChatWorkspace({
             )}
           </section>
 
-          {/* 4. Desktop Screen 3 Right Panel (Profile / Contact Info) */}
+          {/* 4. Desktop Screen 3 Right Panel (overlay on md-lg tablets, docked column on xl+) */}
           {showDesktopProfile && (
-            <aside className="hidden h-full w-[300px] shrink-0 overflow-hidden shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:block md:rounded-[26px] xl:w-[330px]">
+            <aside className="fixed inset-y-3 right-3 z-30 hidden w-[300px] shrink-0 overflow-hidden shadow-2xl md:block md:rounded-[26px] xl:static xl:inset-auto xl:z-auto xl:h-full xl:w-[330px] xl:shadow-[0_12px_32px_rgba(35,34,52,0.06)]">
               <ChatProfilePanel
                 {...profileProps}
                 onBack={() => setShowDesktopProfile(false)}
@@ -3987,8 +3999,8 @@ export function ChatWorkspace({
         !(navSection === "settings" && showMobileSettingsDetail) &&
         !(navSection === "calls" && showMobileCallsDetail) &&
         !(navSection === "updates" && showMobileStatusViewer) && (
-          <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex items-center justify-center gap-2.5 px-3 md:hidden">
-            <nav className="pointer-events-auto flex max-w-[320px] flex-1 items-center justify-between rounded-full border border-[var(--chat-border)] bg-[var(--chat-dock-bg)] px-1.5 py-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.28)] backdrop-blur-xl">
+          <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex items-center justify-center gap-2 px-2.5 sm:gap-2.5 sm:px-3 md:hidden">
+            <nav className="pointer-events-auto flex max-w-[330px] min-w-0 flex-1 items-center justify-between rounded-full border border-[var(--chat-border)] bg-[var(--chat-dock-bg)] px-1 py-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.28)] backdrop-blur-xl sm:px-1.5">
               {(
                 [
                   { id: "chats", label: "Chats" },
@@ -4010,7 +4022,7 @@ export function ChatWorkspace({
                       setShowMobileStatusViewer(false);
                       setNavSection(item.id);
                     }}
-                    className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full px-2.5 py-1.5 text-[10px] font-semibold transition ${active
+                    className={`relative flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-full px-1.5 py-1.5 text-[9.5px] font-semibold transition sm:px-2.5 sm:text-[10px] ${active
                       ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)]"
                       : "text-[var(--chat-text-muted)] hover:text-[var(--chat-text)]"
                       }`}
@@ -4102,7 +4114,7 @@ export function ChatWorkspace({
               type="button"
               onClick={() => setMobileSaveContactOpen(true)}
               aria-label="Save contact"
-              className="pointer-events-auto flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-dock-bg)] text-2xl font-light text-[var(--chat-text)] shadow-[0_14px_30px_rgba(0,0,0,0.25)] backdrop-blur-xl transition active:scale-95"
+              className="pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-dock-bg)] text-2xl font-light text-[var(--chat-text)] shadow-[0_14px_30px_rgba(0,0,0,0.25)] backdrop-blur-xl transition active:scale-95 sm:h-12 sm:w-12"
             >
               +
             </button>

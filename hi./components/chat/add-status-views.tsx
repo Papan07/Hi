@@ -368,7 +368,7 @@ export function AddStatusDesktop({
         </div>
 
         {/* 3 Mode Cards matching addsts.png */}
-        <div className="mt-4 grid grid-cols-3 gap-3">
+        <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-3">
           <button
             type="button"
             onClick={() => setMode("media")}
@@ -570,7 +570,7 @@ export function AddStatusDesktop({
             </div>
           </div>
         ) : (
-          <div className="mt-5 grid grid-cols-2 gap-4">
+          <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
             {/* Left Box: Dropzone OR Live Camera */}
             {mode === "camera" ? (
               <div className="flex h-[320px] flex-col items-center justify-center overflow-hidden rounded-[24px] border-2 border-dashed border-[#B5BEC9] bg-[#F4F6F6] p-4 text-center xl:h-[340px]">
@@ -809,7 +809,7 @@ export function AddStatusDesktop({
       </div>
 
       {/* Footer Row matching addsts.png */}
-      <div className="mt-4 flex items-center justify-between gap-4 pt-2">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 pt-2">
         <div className="flex items-center gap-3">
           <span className="text-xs font-bold text-[var(--chat-text)]">
             Who can see this

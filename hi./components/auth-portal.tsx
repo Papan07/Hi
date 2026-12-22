@@ -75,7 +75,9 @@ export function AuthPortal({
   const router = useRouter();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [step, setStep] = useState<AuthStep>("details");
-  const [user, setUser] = useState<AuthUser | null>(initialUser);
+  const [redirectingToChat, setRedirectingToChat] = useState(
+    Boolean(initialUser)
+  );
 
   // Form fields
   const [name, setName] = useState("");
@@ -208,123 +210,40 @@ export function AuthPortal({
       }
 
       if (mode === "signup") {
-        const res = await postJson<{ user: AuthUser }>(
-          "/api/auth/signup/verify-otp",
-          { email, otp }
-        );
-        setUser(res.user);
+        await postJson<{ user: AuthUser }>("/api/auth/signup/verify-otp", {
+          email,
+          otp,
+        });
       } else {
-        const res = await postJson<{ user: AuthUser }>(
-          "/api/auth/login/verify-otp",
-          { identifier, otp, rememberMe }
-        );
-        setUser(res.user);
+        await postJson<{ user: AuthUser }>("/api/auth/login/verify-otp", {
+          identifier,
+          otp,
+          rememberMe,
+        });
       }
 
-      setStep("details");
-      setOtp("");
-      setOtpTargetHint(null);
-      setPassword("");
-      router.push("/chat");
+      setRedirectingToChat(true);
+      router.replace("/chat");
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "OTP verification failed.");
-    } finally {
       setLoading(false);
     }
   }
 
-  async function handleLogout() {
-    setError(null);
-    setNotice(null);
-    setLoading(true);
-
-    try {
-      await postJson("/api/auth/logout", {});
-      setUser(null);
-      setMode("login");
-      onModeChange?.("login");
-      setStep("details");
-      setOtp("");
-      setOtpTargetHint(null);
-      setPassword("");
-      router.push("/chat");
-      router.refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to sign out.");
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    if (redirectingToChat) {
+      router.replace("/chat");
     }
-  }
+  }, [redirectingToChat, router]);
 
-  if (user) {
+  if (redirectingToChat) {
     return (
-      <div className="mx-auto w-full max-w-[380px]">
-        <div className="mb-4 flex justify-center">
-          <BrandLogo size="md" surface="plain" />
-        </div>
-
-        <div className="mb-5 flex flex-col items-center justify-between gap-2.5 text-center sm:flex-row sm:text-left">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#231F54]">
-              Welcome, {user.name}
-            </h1>
-            <p className="mt-1 text-sm text-[#55587A]">
-              Signed in with password and email OTP
-            </p>
-          </div>
-          <span className="inline-flex items-center rounded-full bg-[#EEF0FB] px-3 py-1 text-xs font-semibold text-[#231F54]">
-            Verified
-          </span>
-        </div>
-
-        <dl className="space-y-3 rounded-2xl border border-[#DDE0F2] bg-[#F6F7FD] p-4 text-sm">
-          <div className="flex items-center justify-between gap-4">
-            <dt className="text-[#6B6E8A]">Name</dt>
-            <dd className="font-medium text-[#231F54]">{user.name}</dd>
-          </div>
-          {user.username && (
-            <div className="flex items-center justify-between gap-4">
-              <dt className="text-[#6B6E8A]">Username</dt>
-              <dd className="font-medium text-[#433E9E]">@{user.username}</dd>
-            </div>
-          )}
-          <div className="flex items-center justify-between gap-4">
-            <dt className="text-[#6B6E8A]">Email</dt>
-            <dd className="font-medium text-[#231F54]">{user.email}</dd>
-          </div>
-          <div className="flex items-center justify-between gap-4">
-            <dt className="text-[#6B6E8A]">Phone</dt>
-            <dd className="font-medium text-[#231F54]">{user.phoneNumber}</dd>
-          </div>
-        </dl>
-
-        {error && (
-          <div
-            role="alert"
-            className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
-          >
-            {error}
-          </div>
-        )}
-
-        <div className="mt-6 flex flex-col gap-2.5">
-          <Link
-            href="/chat"
-            className="w-full rounded-full bg-[#433E9E] px-4 py-2.5 text-center text-sm font-semibold text-white transition hover:bg-[#343082]"
-          >
-            Open Hiee! Chat
-          </Link>
-
-          <button
-            type="button"
-            onClick={handleLogout}
-            disabled={loading}
-            className="w-full rounded-full bg-[#EEF0FB] px-4 py-2.5 text-sm font-semibold text-[#231F54] transition hover:bg-[#E1E4F7] disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {loading ? "Signing out..." : "Sign out"}
-          </button>
-        </div>
+      <div className="mx-auto flex w-full max-w-[380px] flex-col items-center py-12 text-center">
+        <BrandLogo size="md" surface="plain" />
+        <p className="mt-4 text-sm font-semibold text-[#231F54]">
+          Opening Hiee! Chat...
+        </p>
       </div>
     );
   }
