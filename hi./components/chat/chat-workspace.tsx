@@ -8,7 +8,7 @@ declare global {
     HieeNativeBar?: unknown;
   }
 }
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AuthUser } from "@/components/auth-portal";
 import { BrandLogo } from "@/components/brand-logo";
@@ -352,6 +352,11 @@ export function ChatWorkspace({
     useState<SerializedMessage | null>(null);
   const [deleteTargetMsg, setDeleteTargetMsg] =
     useState<SerializedMessage | null>(null);
+  const [messageMenu, setMessageMenu] = useState<{
+    msg: SerializedMessage;
+    x?: number;
+    y?: number;
+  } | null>(null);
   const [deletingMsg, setDeletingMsg] = useState(false);
   const [threadMenu, setThreadMenu] = useState<{
     thread: SerializedThread;
@@ -374,7 +379,11 @@ export function ChatWorkspace({
   const [voiceBlob, setVoiceBlob] = useState<Blob | null>(null);
   const [voicePreviewUrl, setVoicePreviewUrl] = useState<string | null>(null);
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const prevScrollThreadIdRef = useRef<string | null>(null);
+  const prevScrollCountRef = useRef<number>(0);
+  const prevMobileShowChatRef = useRef<boolean>(false);
+  const isNearBottomRef = useRef<boolean>(true);
   const supabaseRef = useRef<SupabaseClient | null>(null);
   const onlineUserIdsRef = useRef<Set<string>>(new Set([initialUser.id]));
   const selectedIdRef = useRef<string | null>(selectedId);
@@ -404,6 +413,9 @@ export function ChatWorkspace({
   const voiceTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const voiceDurationRef = useRef(0);
   const voiceSendOnStopRef = useRef(false);
+  const msgLongPressTimerRef = useRef<number | null>(null);
+  const msgLongPressFiredRef = useRef(false);
+  const msgTouchOriginRef = useRef<{ x: number; y: number } | null>(null);
   const threadLongPressTimerRef = useRef<number | null>(null);
   const threadLongPressFiredRef = useRef(false);
   const threadTouchOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -418,6 +430,7 @@ export function ChatWorkspace({
       newChatOpen ||
       threadConfirmAction ||
       threadMenu ||
+      messageMenu ||
       deleteTargetMsg ||
       activeModal ||
       emojiMenuOpen ||
@@ -470,6 +483,10 @@ export function ChatWorkspace({
     }
     if (threadMenu) {
       setThreadMenu(null);
+      return true;
+    }
+    if (messageMenu) {
+      setMessageMenu(null);
       return true;
     }
     if (deleteTargetMsg) {
@@ -553,6 +570,7 @@ export function ChatWorkspace({
     showMobileSettingsDetail,
     showMobileStatusViewer,
     mobileStatusAddStep,
+    messageMenu,
     threadMenu,
     viewingDocument,
   ]);
@@ -1928,11 +1946,14 @@ export function ChatWorkspace({
     }
   }
 
-  async function handleDeleteMessage(scope: "me" | "everyone") {
-    if (!activeThread || !deleteTargetMsg || deletingMsg) return;
-    const target = deleteTargetMsg;
+  async function deleteMessageByTarget(
+    target: SerializedMessage,
+    scope: "me" | "everyone"
+  ) {
+    if (!activeThread || deletingMsg) return;
     if (target.id.startsWith("temp_")) {
       setDeleteTargetMsg(null);
+      setMessageMenu(null);
       return;
     }
 
@@ -2003,6 +2024,7 @@ export function ChatWorkspace({
         setReplyTo(null);
       }
       setDeleteTargetMsg(null);
+      setMessageMenu(null);
       setActionMsgId(null);
     } catch (err) {
       setSendError(
@@ -2011,6 +2033,96 @@ export function ChatWorkspace({
     } finally {
       setDeletingMsg(false);
     }
+  }
+
+  async function handleDeleteMessage(scope: "me" | "everyone") {
+    if (!deleteTargetMsg) return;
+    await deleteMessageByTarget(deleteTargetMsg, scope);
+  }
+
+  function clearMsgLongPressTimer() {
+    if (msgLongPressTimerRef.current !== null) {
+      window.clearTimeout(msgLongPressTimerRef.current);
+      msgLongPressTimerRef.current = null;
+    }
+    msgTouchOriginRef.current = null;
+  }
+
+  function startMessageLongPress(
+    msg: SerializedMessage,
+    event: React.TouchEvent<HTMLDivElement>
+  ) {
+    clearMsgLongPressTimer();
+    msgLongPressFiredRef.current = false;
+    if (msg.id.startsWith("temp_") || event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    msgTouchOriginRef.current = { x: touch.clientX, y: touch.clientY };
+    msgLongPressTimerRef.current = window.setTimeout(() => {
+      msgLongPressTimerRef.current = null;
+      msgLongPressFiredRef.current = true;
+      msgSwipeRef.current = null;
+      setSwipeReply(null);
+      setActionMsgId(null);
+      setReactingMsgId(null);
+      if (typeof window !== "undefined") {
+        window.getSelection?.()?.removeAllRanges();
+      }
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        try {
+          navigator.vibrate(25);
+        } catch {
+          // Ignore vibration errors.
+        }
+      }
+      setMessageMenu(null);
+      setActionMsgId(msg.id);
+    }, 450);
+  }
+
+  function handleMessageTouchMoveForLongPress(
+    event: React.TouchEvent<HTMLDivElement>
+  ) {
+    const origin = msgTouchOriginRef.current;
+    const touch = event.touches[0];
+    if (!origin || !touch) return;
+    if (
+      Math.abs(touch.clientX - origin.x) > 8 ||
+      Math.abs(touch.clientY - origin.y) > 8
+    ) {
+      clearMsgLongPressTimer();
+    }
+  }
+
+  function openMessageContextMenu(
+    msg: SerializedMessage,
+    event: React.MouseEvent<HTMLDivElement>
+  ) {
+    if (msg.id.startsWith("temp_")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    clearMsgLongPressTimer();
+    if (msgLongPressFiredRef.current) {
+      msgLongPressFiredRef.current = false;
+      return;
+    }
+    setActionMsgId(null);
+    setReactingMsgId(null);
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setMessageMenu(null);
+      setActionMsgId(msg.id);
+      return;
+    }
+    const menuWidth = 225;
+    const menuHeight = 195;
+    const x =
+      typeof window !== "undefined"
+        ? Math.min(event.clientX, window.innerWidth - menuWidth - 12)
+        : event.clientX;
+    const y =
+      typeof window !== "undefined"
+        ? Math.min(event.clientY, window.innerHeight - menuHeight - 12)
+        : event.clientY;
+    setMessageMenu({ msg, x: Math.max(12, x), y: Math.max(12, y) });
   }
 
   function clearThreadLongPressTimer() {
@@ -2434,9 +2546,57 @@ export function ChatWorkspace({
     ? Boolean(typingByThread[activeThread.id])
     : false;
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [activeThread?.id, activeMessages.length, isThreadPeerTyping]);
+  const activeMessagesCount = activeMessages.length;
+  const lastActiveMessageSender =
+    activeMessagesCount > 0
+      ? activeMessages[activeMessagesCount - 1]?.sender ?? null
+      : null;
+
+  useLayoutEffect(() => {
+    const container = messagesContainerRef.current;
+    const threadId = activeThread?.id ?? null;
+    const count = activeMessagesCount;
+    const justOpenedThread = prevScrollThreadIdRef.current !== threadId;
+    const justOpenedMobileChat = !prevMobileShowChatRef.current && mobileShowChat;
+    const justLoadedInitial =
+      prevScrollThreadIdRef.current === threadId &&
+      prevScrollCountRef.current === 0 &&
+      count > 0;
+    const addedMessages =
+      prevScrollThreadIdRef.current === threadId &&
+      count > prevScrollCountRef.current;
+
+    prevScrollThreadIdRef.current = threadId;
+    prevScrollCountRef.current = count;
+    prevMobileShowChatRef.current = mobileShowChat;
+
+    if (!container || !threadId) return;
+
+    if (justOpenedThread || justOpenedMobileChat || justLoadedInitial) {
+      container.scrollTop = container.scrollHeight;
+      isNearBottomRef.current = true;
+      return;
+    }
+
+    if (
+      addedMessages &&
+      (lastActiveMessageSender === "me" || isNearBottomRef.current)
+    ) {
+      container.scrollTop = container.scrollHeight;
+      isNearBottomRef.current = true;
+      return;
+    }
+
+    if (isThreadPeerTyping && isNearBottomRef.current) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [
+    activeThread?.id,
+    activeMessagesCount,
+    lastActiveMessageSender,
+    isThreadPeerTyping,
+    mobileShowChat,
+  ]);
 
   const appTheme = getAppTheme(appThemeId);
   const baseThemeStyle = getThemeStyleObject(appTheme);
@@ -3793,6 +3953,12 @@ export function ChatWorkspace({
 
                 {/* Message Feed */}
                 <div
+                  ref={messagesContainerRef}
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    isNearBottomRef.current =
+                      el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+                  }}
                   onClick={() => {
                     if (actionMsgId) setActionMsgId(null);
                     if (emojiMenuOpen) setEmojiMenuOpen(false);
@@ -3825,6 +3991,7 @@ export function ChatWorkspace({
                         const canDeleteEveryone = isMe && !isDeleted;
                         const canSwipeReply =
                           !isDeleted && !msg.id.startsWith("temp_");
+                        const canInteractMsg = !msg.id.startsWith("temp_");
                         const isSwipingThis = swipeReply?.msgId === msg.id;
                         const swipeOffset = isSwipingThis
                           ? swipeReply.offset
@@ -3834,8 +4001,13 @@ export function ChatWorkspace({
                         return (
                           <div
                             key={msg.id}
+                            onContextMenu={
+                              canInteractMsg
+                                ? (e) => openMessageContextMenu(msg, e)
+                                : undefined
+                            }
                             onTouchStart={
-                              canSwipeReply
+                              canInteractMsg
                                 ? (e) => {
                                     if (e.touches.length !== 1) return;
                                     const targetEl = e.target as HTMLElement | null;
@@ -3846,6 +4018,8 @@ export function ChatWorkspace({
                                     ) {
                                       return;
                                     }
+                                    startMessageLongPress(msg, e);
+                                    if (!canSwipeReply) return;
                                     const t = e.touches[0];
                                     msgSwipeRef.current = {
                                       msgId: msg.id,
@@ -3859,8 +4033,10 @@ export function ChatWorkspace({
                                 : undefined
                             }
                             onTouchMove={
-                              canSwipeReply
+                              canInteractMsg
                                 ? (e) => {
+                                    handleMessageTouchMoveForLongPress(e);
+                                    if (!canSwipeReply) return;
                                     const s = msgSwipeRef.current;
                                     if (!s || s.msgId !== msg.id) return;
                                     if (e.touches.length !== 1) return;
@@ -3902,21 +4078,35 @@ export function ChatWorkspace({
                                 : undefined
                             }
                             onTouchEnd={
-                              canSwipeReply
+                              canInteractMsg
                                 ? (e) => {
+                                    clearMsgLongPressTimer();
                                     const s = msgSwipeRef.current;
-                                    if (!s || s.msgId !== msg.id) return;
-                                    const wasHorizontal = s.locked === "h";
-                                    const finalOffset = s.offset;
+                                    const wasHorizontal =
+                                      Boolean(s && s.msgId === msg.id && s.locked === "h");
+                                    const finalOffset =
+                                      s && s.msgId === msg.id ? s.offset : 0;
                                     msgSwipeRef.current = null;
                                     setSwipeReply(null);
+                                    if (msgLongPressFiredRef.current) {
+                                      e.preventDefault();
+                                      suppressBubbleClickRef.current = true;
+                                      setTimeout(() => {
+                                        suppressBubbleClickRef.current = false;
+                                        msgLongPressFiredRef.current = false;
+                                      }, 220);
+                                      return;
+                                    }
                                     if (wasHorizontal) {
                                       e.preventDefault();
                                       suppressBubbleClickRef.current = true;
                                       setTimeout(() => {
                                         suppressBubbleClickRef.current = false;
                                       }, 180);
-                                      if (Math.abs(finalOffset) >= 44) {
+                                      if (
+                                        canSwipeReply &&
+                                        Math.abs(finalOffset) >= 44
+                                      ) {
                                         triggerReplyToMessage(msg);
                                       }
                                     }
@@ -3924,13 +4114,15 @@ export function ChatWorkspace({
                                 : undefined
                             }
                             onTouchCancel={
-                              canSwipeReply
+                              canInteractMsg
                                 ? () => {
+                                    clearMsgLongPressTimer();
                                     msgSwipeRef.current = null;
                                     setSwipeReply(null);
                                   }
                                 : undefined
                             }
+                            style={{ WebkitTouchCallout: "none" }}
                             className={`group relative flex touch-pan-y items-end gap-2 ${isMe ? "justify-end" : "justify-start"
                               }`}
                           >
@@ -4120,74 +4312,6 @@ export function ChatWorkspace({
                                 </div>
                               )}
 
-                              {showActionBar && !msg.id.startsWith("temp_") && (
-                                <div
-                                  onClick={(e) => e.stopPropagation()}
-                                  className={`mb-1.5 flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg)] px-2.5 py-1 text-[var(--chat-text)] shadow-xl backdrop-blur-md ${isMe ? "ml-auto w-fit" : "w-fit"
-                                    }`}
-                                >
-                                  {!isDeleted && (
-                                    <>
-                                      {QUICK_EMOJIS.slice(0, 4).map((emoji) => (
-                                        <button
-                                          key={emoji}
-                                          type="button"
-                                          onClick={() =>
-                                            void handleToggleReaction(msg.id, emoji)
-                                          }
-                                          className="p-0.5 text-sm"
-                                        >
-                                          {emoji}
-                                        </button>
-                                      ))}
-                                      <span className="h-3.5 w-px bg-[var(--chat-border)]" />
-                                      <button
-                                        type="button"
-                                        onClick={() => triggerReplyToMessage(msg)}
-                                        className="px-1.5 text-xs font-semibold text-[var(--chat-accent-soft)]"
-                                      >
-                                        Reply
-                                      </button>
-                                      {canEditText && (
-                                        <button
-                                          type="button"
-                                          onClick={() => startEditMessage(msg)}
-                                          className="px-1.5 text-xs font-semibold text-[var(--chat-text)]"
-                                        >
-                                          Edit
-                                        </button>
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={() => void handlePin(msg.id)}
-                                        className="px-1 text-xs font-semibold text-[var(--chat-text)]"
-                                      >
-                                        Pin
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => toggleBookmark(msg.id)}
-                                        className="px-1 text-xs font-semibold text-[var(--chat-accent-soft)]"
-                                      >
-                                        {bookmarkedMessageIds.has(msg.id)
-                                          ? "Saved"
-                                          : "Save"}
-                                      </button>
-                                    </>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setActionMsgId(null);
-                                      setDeleteTargetMsg(msg);
-                                    }}
-                                    className="px-1.5 text-xs font-semibold text-[#E5484D]"
-                                  >
-                                    Delete
-                                  </button>
-                                </div>
-                              )}
-
                               {msg.replyTo && !isDeleted && (
                                 <div className="mb-1 rounded-xl border-l-2 border-[var(--chat-accent-soft)] bg-[var(--chat-surface)] px-3 py-1.5 text-[11px] text-[var(--chat-text)] backdrop-blur-xs">
                                   <p className="font-bold">
@@ -4207,7 +4331,13 @@ export function ChatWorkspace({
                                 <div
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    if (suppressBubbleClickRef.current) return;
+                                    if (
+                                      suppressBubbleClickRef.current ||
+                                      msgLongPressFiredRef.current
+                                    ) {
+                                      msgLongPressFiredRef.current = false;
+                                      return;
+                                    }
                                     setActionMsgId(showActionBar ? null : msg.id);
                                   }}
                                   onDoubleClick={() => {
@@ -4232,6 +4362,13 @@ export function ChatWorkspace({
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
+                                        if (
+                                          suppressBubbleClickRef.current ||
+                                          msgLongPressFiredRef.current
+                                        ) {
+                                          msgLongPressFiredRef.current = false;
+                                          return;
+                                        }
                                         setLightboxImageUrl(msg.attachmentUrl ?? null);
                                       }}
                                       className="block w-full overflow-hidden rounded-[15px] transition hover:opacity-95"
@@ -4312,7 +4449,13 @@ export function ChatWorkspace({
                                 <div
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    if (suppressBubbleClickRef.current) return;
+                                    if (
+                                      suppressBubbleClickRef.current ||
+                                      msgLongPressFiredRef.current
+                                    ) {
+                                      msgLongPressFiredRef.current = false;
+                                      return;
+                                    }
                                     setActionMsgId(showActionBar ? null : msg.id);
                                   }}
                                   onDoubleClick={() => {
@@ -4448,6 +4591,86 @@ export function ChatWorkspace({
                                   ))}
                                 </div>
                               )}
+
+                              {showActionBar && !msg.id.startsWith("temp_") && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className={`auth-fade-up mt-1 flex flex-wrap items-center gap-1 rounded-full border border-[var(--chat-border)]/60 bg-transparent px-2 py-0.5 text-[var(--chat-text)] shadow-sm backdrop-blur-md ${isMe ? "ml-auto w-fit" : "w-fit"
+                                    }`}
+                                >
+                                  {isMe ? (
+                                    <>
+                                      {canEditText && (
+                                        <button
+                                          type="button"
+                                          onClick={() => startEditMessage(msg)}
+                                          className="rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+                                        >
+                                          Edit
+                                        </button>
+                                      )}
+                                      {!isDeleted && (
+                                        <button
+                                          type="button"
+                                          disabled={deletingMsg}
+                                          onClick={() =>
+                                            void deleteMessageByTarget(
+                                              msg,
+                                              "everyone"
+                                            )
+                                          }
+                                          className="rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-[#E5484D] transition hover:bg-red-500/12 disabled:opacity-50"
+                                        >
+                                          Delete for everyone
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        disabled={deletingMsg}
+                                        onClick={() =>
+                                          void deleteMessageByTarget(msg, "me")
+                                        }
+                                        className="rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-[#E5484D] transition hover:bg-red-500/12 disabled:opacity-50"
+                                      >
+                                        Delete
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <>
+                                      {!isDeleted && (
+                                        <>
+                                          {QUICK_EMOJIS.map((emoji) => (
+                                            <button
+                                              key={emoji}
+                                              type="button"
+                                              onClick={() =>
+                                                void handleToggleReaction(
+                                                  msg.id,
+                                                  emoji
+                                                )
+                                              }
+                                              className="rounded-full p-0.5 text-xs leading-none transition hover:scale-125"
+                                            >
+                                              {emoji}
+                                            </button>
+                                          ))}
+                                          <span className="h-3 w-px bg-[var(--chat-border)]/70" />
+                                        </>
+                                      )}
+                                      <button
+                                        type="button"
+                                        disabled={deletingMsg}
+                                        onClick={() =>
+                                          void deleteMessageByTarget(msg, "me")
+                                        }
+                                        className="rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-[#E5484D] transition hover:bg-red-500/12 disabled:opacity-50"
+                                      >
+                                        Delete
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              )}
                             </div>
 
                             {!isMe && !msg.id.startsWith("temp_") && (
@@ -4509,6 +4732,33 @@ export function ChatWorkspace({
                                         fill="currentColor"
                                       >
                                         <path d="M16 3H8v2l2 2v5l-2 2v2h3v5l1 1 1-1v-5h3v-2l-2-2V7l2-2V3z" />
+                                      </svg>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleBookmark(msg.id)}
+                                      title={
+                                        bookmarkedMessageIds.has(msg.id)
+                                          ? "Remove bookmark"
+                                          : "Save message"
+                                      }
+                                      className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                                    >
+                                      <svg
+                                        aria-hidden="true"
+                                        viewBox="0 0 24 24"
+                                        className="h-3.5 w-3.5"
+                                        fill={
+                                          bookmarkedMessageIds.has(msg.id)
+                                            ? "currentColor"
+                                            : "none"
+                                        }
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                      >
+                                        <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
                                       </svg>
                                     </button>
                                   </>
@@ -4585,7 +4835,6 @@ export function ChatWorkspace({
                     )}
 
                   </div>
-                  <div ref={messagesEndRef} />
                 </div>
 
                 {/* Bottom Composer */}
@@ -5474,6 +5723,124 @@ export function ChatWorkspace({
                 Cancel
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Message Context Menu (Desktop two-finger/right-click & Phone click-press / long-press) */}
+      {messageMenu && (
+        <div
+          onClick={() => setMessageMenu(null)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-4 backdrop-blur-[2px] md:block md:bg-transparent md:p-0 md:backdrop-blur-none"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={
+              messageMenu.x !== undefined && messageMenu.y !== undefined
+                ? { left: messageMenu.x, top: messageMenu.y }
+                : undefined
+            }
+            className={`auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg,var(--chat-modal-bg))] p-2 text-[var(--chat-text)] shadow-[0_20px_50px_rgba(0,0,0,0.28)] md:w-[225px] md:rounded-2xl ${
+              messageMenu.x !== undefined && messageMenu.y !== undefined
+                ? "md:fixed"
+                : "md:mx-auto md:mt-24"
+            }`}
+          >
+            {messageMenu.msg.sender === "me" ? (
+              <div className="space-y-0.5">
+                {!messageMenu.msg.deletedForEveryone &&
+                  !(
+                    messageMenu.msg.attachmentUrl ||
+                    messageMenu.msg.attachmentLabel
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetMsg = messageMenu.msg;
+                        setMessageMenu(null);
+                        startEditMessage(targetMsg);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+                    >
+                      <span>Edit message</span>
+                    </button>
+                  )}
+
+                {!messageMenu.msg.deletedForEveryone && (
+                  <button
+                    type="button"
+                    disabled={deletingMsg}
+                    onClick={() =>
+                      void deleteMessageByTarget(messageMenu.msg, "everyone")
+                    }
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-bold text-[#D93848] transition hover:bg-red-500/12 disabled:opacity-50"
+                  >
+                    <span>
+                      {deletingMsg ? "Deleting..." : "Delete for everyone"}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={deletingMsg}
+                  onClick={() =>
+                    void deleteMessageByTarget(messageMenu.msg, "me")
+                  }
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[#D93848] transition hover:bg-red-500/12 disabled:opacity-50"
+                >
+                  <span>{deletingMsg ? "Deleting..." : "Delete for me"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMessageMenu(null)}
+                  className="flex w-full items-center justify-center rounded-xl px-3 py-2 text-xs font-semibold text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] md:hidden"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {!messageMenu.msg.deletedForEveryone && (
+                  <div className="flex items-center justify-between gap-1 border-b border-[var(--chat-border)] px-2 py-2">
+                    {QUICK_EMOJIS.map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => {
+                          const msgId = messageMenu.msg.id;
+                          setMessageMenu(null);
+                          void handleToggleReaction(msgId, emoji);
+                        }}
+                        className="flex h-9 w-9 items-center justify-center rounded-full text-lg transition hover:scale-115 hover:bg-[var(--chat-surface-hover)]"
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={deletingMsg}
+                  onClick={() =>
+                    void deleteMessageByTarget(messageMenu.msg, "me")
+                  }
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-bold text-[#D93848] transition hover:bg-red-500/12 disabled:opacity-50"
+                >
+                  <span>{deletingMsg ? "Deleting..." : "Delete"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMessageMenu(null)}
+                  className="flex w-full items-center justify-center rounded-xl px-3 py-2 text-xs font-semibold text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] md:hidden"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
