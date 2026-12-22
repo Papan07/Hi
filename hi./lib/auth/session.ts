@@ -40,7 +40,7 @@ export async function clearSessionCookie() {
   });
 }
 
-export async function getCurrentUser() {
+export async function getSessionPayload() {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
 
@@ -50,22 +50,32 @@ export async function getCurrentUser() {
 
   await io();
 
-  const payload = verifySessionToken(token);
+  return verifySessionToken(token);
+}
+
+const SESSION_USER_SELECT = {
+  id: true,
+  username: true,
+  email: true,
+  name: true,
+  phoneNumber: true,
+  statusNote: true,
+  emailVerifiedAt: true,
+  createdAt: true,
+} as const;
+
+export async function findUserProfileById(userId: string) {
+  return prisma.user.findUnique({
+    where: { id: userId },
+    select: SESSION_USER_SELECT,
+  });
+}
+
+export async function getCurrentUser() {
+  const payload = await getSessionPayload();
   if (!payload) {
     return null;
   }
 
-  return prisma.user.findUnique({
-    where: { id: payload.sub },
-    select: {
-      id: true,
-      username: true,
-      email: true,
-      name: true,
-      phoneNumber: true,
-      statusNote: true,
-      emailVerifiedAt: true,
-      createdAt: true,
-    },
-  });
+  return findUserProfileById(payload.sub);
 }

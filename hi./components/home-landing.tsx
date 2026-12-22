@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { BrandLogo } from "@/components/brand-logo";
 import { HomeHeroIllustration } from "@/components/home-hero-illustration";
+import { IntroSplash } from "@/components/intro-splash";
 import { TypewriterText } from "@/components/typewriter-text";
 
 const HERO_TYPING_PHRASES = [
@@ -11,11 +12,13 @@ const HERO_TYPING_PHRASES = [
 
 interface HomeLandingProps {
   signedIn: boolean;
+  showIntro?: boolean;
 }
 
-export function HomeLanding({ signedIn }: HomeLandingProps) {
+export function HomeLanding({ signedIn, showIntro = false }: HomeLandingProps) {
   return (
     <div className="relative flex min-h-[100dvh] w-full flex-col overflow-x-hidden bg-[#DEE6E3] text-[#2A1F3D]">
+      {showIntro && <IntroSplash />}
       <div className="flex min-h-[100dvh] w-full flex-1 flex-col justify-between px-4 py-4 sm:px-10 sm:py-7 lg:px-14 lg:py-8 xl:px-20">
         {/* Top Navigation Bar */}
         <header className="auth-fade-up flex items-center justify-between gap-2 sm:gap-4">

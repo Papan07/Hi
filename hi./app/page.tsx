@@ -8,12 +8,12 @@ async function HomeSessionGate() {
   if (user) {
     redirect("/chat");
   }
-  return <HomeLanding signedIn={false} />;
+  return <HomeLanding signedIn={false} showIntro />;
 }
 
 export default function Home() {
   return (
-    <Suspense fallback={<HomeLanding signedIn={false} />}>
+    <Suspense fallback={<HomeLanding signedIn={false} showIntro={false} />}>
       <HomeSessionGate />
     </Suspense>
   );

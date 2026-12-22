@@ -265,13 +265,8 @@ export async function assertConversationMember(
   return conversation;
 }
 
-export async function listUserConversations(
-  currentUserId: string
-): Promise<SerializedThread[]> {
-  await io();
-  await ensureSavedMessagesConversation(currentUserId);
-
-  const conversations = await prisma.conversation.findMany({
+async function fetchUserConversations(currentUserId: string) {
+  return prisma.conversation.findMany({
     where: {
       OR: [{ userAId: currentUserId }, { userBId: currentUserId }],
     },
@@ -312,6 +307,19 @@ export async function listUserConversations(
       },
     },
   });
+}
+
+export async function listUserConversationsWithSelfAvatar(
+  currentUserId: string,
+  includeSelfAvatar = true
+): Promise<{ threads: SerializedThread[]; selfAvatarUrl: string | null }> {
+  await io();
+  let conversations = await fetchUserConversations(currentUserId);
+
+  if (!conversations.some((c) => c.userAId === c.userBId)) {
+    await ensureSavedMessagesConversation(currentUserId);
+    conversations = await fetchUserConversations(currentUserId);
+  }
 
   const conversationIds = conversations.map((c) => c.id);
   const pinnedIds = conversations
@@ -320,6 +328,9 @@ export async function listUserConversations(
   const peerIds = conversations
     .filter((c) => c.userAId !== c.userBId)
     .map((c) => (c.userAId === currentUserId ? c.userBId : c.userAId));
+  const avatarLookupIds = includeSelfAvatar
+    ? [currentUserId, ...peerIds]
+    : peerIds;
 
   const [unreadGroups, pinnedMessages, avatarMap] = await Promise.all([
     conversationIds.length > 0
@@ -339,7 +350,7 @@ export async function listUserConversations(
           select: { id: true, body: true },
         })
       : [],
-    resolveAvatarUrls(peerIds),
+    resolveAvatarUrls(avatarLookupIds),
   ]);
 
   const unreadMap = new Map(
@@ -347,7 +358,7 @@ export async function listUserConversations(
   );
   const pinnedMap = new Map(pinnedMessages.map((m) => [m.id, m.body]));
 
-  return conversations.map((conv) => {
+  const threads = conversations.map((conv) => {
     const isSelf = conv.userAId === conv.userBId;
     const peer =
       conv.userAId === currentUserId ? conv.userB : conv.userA;
@@ -390,6 +401,21 @@ export async function listUserConversations(
       updatedAt: conv.updatedAt.toISOString(),
     };
   });
+
+  return {
+    threads,
+    selfAvatarUrl: includeSelfAvatar ? (avatarMap.get(currentUserId) ?? null) : null,
+  };
+}
+
+export async function listUserConversations(
+  currentUserId: string
+): Promise<SerializedThread[]> {
+  const { threads } = await listUserConversationsWithSelfAvatar(
+    currentUserId,
+    false
+  );
+  return threads;
 }
 
 export async function getConversationMessages(
