@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Intent;
@@ -33,6 +34,7 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -41,7 +43,11 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -203,6 +209,7 @@ public class MainActivity extends BridgeActivity {
             this.bridge.getWebView().addJavascriptInterface(new NativeNotifyBridge(), "HieeNativeNotify");
             this.bridge.getWebView().addJavascriptInterface(new NativeCallBridge(), "HieeNativeCall");
             this.bridge.getWebView().addJavascriptInterface(new NativeGalleryBridge(), "HieeNativeGallery");
+            this.bridge.getWebView().addJavascriptInterface(new NativeDocumentBridge(), "HieeNativeDocument");
             this.bridge.addWebViewListener(new WebViewListener() {
                 @Override
                 public void onPageLoaded(WebView webView) {
@@ -726,6 +733,98 @@ public class MainActivity extends BridgeActivity {
             if (resolvedTop == currentTopColor && resolvedBottom == currentBottomColor) return;
 
             runOnUiThread(() -> applyBarColors(resolvedTop, resolvedBottom));
+        }
+    }
+
+    private class NativeDocumentBridge {
+        private final ConcurrentHashMap<String, File> pendingDocs = new ConcurrentHashMap<>();
+
+        @JavascriptInterface
+        public String beginDocumentWrite(String fileName) {
+            try {
+                File dir = new File(getCacheDir(), "shared_docs");
+                if (!dir.exists()) {
+                    dir.mkdirs();
+                }
+                long cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L;
+                File[] oldFiles = dir.listFiles();
+                if (oldFiles != null) {
+                    for (File f : oldFiles) {
+                        if (f.isFile() && f.lastModified() < cutoff) {
+                            f.delete();
+                        }
+                    }
+                }
+                String safeName = (fileName != null ? fileName : "document")
+                    .replaceAll("[^a-zA-Z0-9._-]", "_");
+                if (safeName.isEmpty()) {
+                    safeName = "document";
+                }
+                File outFile = new File(dir, System.currentTimeMillis() + "_" + safeName);
+                String token = UUID.randomUUID().toString();
+                pendingDocs.put(token, outFile);
+                return token;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean appendDocumentChunk(String token, String base64Chunk) {
+            if (token == null || base64Chunk == null) return false;
+            File outFile = pendingDocs.get(token);
+            if (outFile == null) return false;
+            try (FileOutputStream fos = new FileOutputStream(outFile, true)) {
+                byte[] bytes = Base64.decode(base64Chunk, Base64.DEFAULT);
+                fos.write(bytes);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean finishDocumentOpen(String token, String mimeType) {
+            if (token == null) return false;
+            File outFile = pendingDocs.remove(token);
+            if (outFile == null || !outFile.exists()) return false;
+            try {
+                Uri contentUri = FileProvider.getUriForFile(
+                    MainActivity.this,
+                    getPackageName() + ".fileprovider",
+                    outFile
+                );
+                String resolvedMime =
+                    (mimeType != null && !mimeType.trim().isEmpty())
+                        ? mimeType.trim()
+                        : "*/*";
+                runOnUiThread(() -> {
+                    Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+                    viewIntent.setDataAndType(contentUri, resolvedMime);
+                    viewIntent.addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_ACTIVITY_NEW_TASK
+                    );
+                    try {
+                        startActivity(viewIntent);
+                    } catch (ActivityNotFoundException ex) {
+                        Intent fallback = new Intent(Intent.ACTION_VIEW);
+                        fallback.setDataAndType(contentUri, "*/*");
+                        fallback.addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_ACTIVITY_NEW_TASK
+                        );
+                        try {
+                            startActivity(Intent.createChooser(fallback, "Open with"));
+                        } catch (ActivityNotFoundException ignored) {
+                            // No document viewer installed
+                        }
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
         }
     }
 }

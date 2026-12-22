@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   describeFileType,
   formatFileSize,
@@ -12,6 +12,56 @@ import {
 } from "@/lib/chat/media-types";
 
 const DOWNLOADED_STORAGE_KEY = "hi_downloaded_docs_v1";
+
+interface NativeDocumentBridgeApi {
+  beginDocumentWrite: (fileName: string) => string;
+  appendDocumentChunk: (token: string, base64Chunk: string) => boolean;
+  finishDocumentOpen: (token: string, mimeType: string) => boolean;
+}
+
+declare global {
+  interface Window {
+    HieeNativeDocument?: NativeDocumentBridgeApi;
+  }
+}
+
+function hasNativeDocumentViewer(): boolean {
+  return typeof window !== "undefined" && Boolean(window.HieeNativeDocument);
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const blockSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += blockSize) {
+    const slice = bytes.subarray(i, Math.min(i + blockSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+async function openBlobInNativeViewer(
+  blob: Blob,
+  fileName: string,
+  mimeType: string
+): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  const bridge = window.HieeNativeDocument;
+  if (!bridge) return false;
+
+  const token = bridge.beginDocumentWrite(fileName);
+  if (!token) return false;
+
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 180 * 1024; // multiple of 3 for clean base64 encoding
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const chunk = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
+    const ok = bridge.appendDocumentChunk(token, uint8ArrayToBase64(chunk));
+    if (!ok) return false;
+  }
+
+  return bridge.finishDocumentOpen(token, mimeType || blob.type || "*/*");
+}
 
 interface CachedDocBlob {
   blobUrl: string;
@@ -36,6 +86,17 @@ function getPersistedDownloadedUrls(): Set<string> {
   }
 }
 
+function subscribeDocDownloaded(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handler = () => onStoreChange();
+  window.addEventListener("storage", handler);
+  window.addEventListener("hiee-doc-downloaded", handler);
+  return () => {
+    window.removeEventListener("storage", handler);
+    window.removeEventListener("hiee-doc-downloaded", handler);
+  };
+}
+
 function markUrlPersistedDownloaded(url: string): void {
   if (typeof window === "undefined") return;
   try {
@@ -43,6 +104,7 @@ function markUrlPersistedDownloaded(url: string): void {
     set.add(url);
     const list = Array.from(set).slice(-200);
     window.localStorage.setItem(DOWNLOADED_STORAGE_KEY, JSON.stringify(list));
+    window.dispatchEvent(new Event("hiee-doc-downloaded"));
   } catch {
     // Ignore storage quota errors.
   }
@@ -205,15 +267,14 @@ export function DocumentAttachmentCard({
   const displayName = sanitizeDownloadFilename(label, ext || undefined);
   const mimeType = resolveMimeForExtension(ext);
 
-  const [downloaded, setDownloaded] = useState<boolean>(() => {
-    if (sessionDocCache.has(url)) return true;
-    return getPersistedDownloadedUrls().has(url);
-  });
+  const downloaded = useSyncExternalStore(
+    subscribeDocDownloaded,
+    () => sessionDocCache.has(url) || getPersistedDownloadedUrls().has(url),
+    () => false
+  );
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
-  const [fetchedSize, setFetchedSize] = useState<number | null>(
-    () => sessionDocCache.get(url)?.size ?? null
-  );
+  const [fetchedSize, setFetchedSize] = useState<number | null>(null);
   const knownSize =
     typeof size === "number" && size > 0 ? size : fetchedSize;
 
@@ -221,25 +282,25 @@ export function DocumentAttachmentCard({
     e.stopPropagation();
     if (downloading) return;
 
-    if (downloaded) {
-      onOpenDocument({
-        url,
-        label: displayName,
-        ext,
-        size: knownSize,
-        mimeType,
-      });
+    if (hasNativeDocumentViewer()) {
+      await openInNativeAndroidApp();
       return;
     }
 
-    await startDownload();
+    markUrlPersistedDownloaded(url);
+    onOpenDocument({
+      url,
+      label: displayName,
+      ext,
+      size: knownSize,
+      mimeType,
+    });
   }
 
-  async function startDownload() {
+  async function openInNativeAndroidApp() {
     if (downloading) return;
     setDownloading(true);
     setProgress(null);
-
     try {
       const cached = await fetchDocumentBlob(url, ext, (pct) => {
         setProgress(pct);
@@ -247,14 +308,29 @@ export function DocumentAttachmentCard({
       if (cached.size > 0) {
         setFetchedSize(cached.size);
       }
-      triggerBlobDownload(cached.blobUrl, displayName);
       markUrlPersistedDownloaded(url);
-      setDownloaded(true);
+      const opened = await openBlobInNativeViewer(
+        cached.blob,
+        displayName,
+        mimeType
+      );
+      if (!opened) {
+        onOpenDocument({
+          url,
+          label: displayName,
+          ext,
+          size: cached.size || knownSize,
+          mimeType,
+        });
+      }
     } catch {
-      // Fallback to direct server download with Content-Disposition attachment
-      triggerDirectServerDownload(url, displayName);
-      markUrlPersistedDownloaded(url);
-      setDownloaded(true);
+      onOpenDocument({
+        url,
+        label: displayName,
+        ext,
+        size: knownSize,
+        mimeType,
+      });
     } finally {
       setDownloading(false);
       setProgress(null);
@@ -387,7 +463,10 @@ function DocumentViewerDialog({
   const isPdf = doc.ext.toLowerCase() === "pdf";
 
   const initialCached = sessionDocCache.get(doc.url) ?? null;
-  const [loading, setLoading] = useState(() => previewable && !initialCached);
+  const isNativeApp = hasNativeDocumentViewer();
+  const [loading, setLoading] = useState(
+    () => (previewable || isNativeApp) && !initialCached
+  );
   const [error, setError] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(
     () => initialCached?.blobUrl ?? null
@@ -398,12 +477,18 @@ function DocumentViewerDialog({
   );
 
   useEffect(() => {
-    if (!previewable) return;
+    if (!previewable && !isNativeApp) return;
     let cancelled = false;
 
     const existing = sessionDocCache.get(doc.url);
     if (existing) {
-      if (isText) {
+      if (isNativeApp) {
+        void openBlobInNativeViewer(existing.blob, doc.label, doc.mimeType).then(
+          (opened) => {
+            if (!cancelled && opened) onClose();
+          }
+        );
+      } else if (isText) {
         void existing.blob.text().then((txt) => {
           if (!cancelled) setTextContent(txt);
         });
@@ -418,6 +503,17 @@ function DocumentViewerDialog({
         if (cancelled) return;
         setBlobUrl(cached.blobUrl);
         setActualSize(cached.size || doc.size || null);
+        if (isNativeApp) {
+          const opened = await openBlobInNativeViewer(
+            cached.blob,
+            doc.label,
+            doc.mimeType
+          );
+          if (!cancelled && opened) {
+            onClose();
+            return;
+          }
+        }
         if (isText) {
           const txt = await cached.blob.text();
           if (!cancelled) setTextContent(txt);
@@ -439,12 +535,19 @@ function DocumentViewerDialog({
     return () => {
       cancelled = true;
     };
-  }, [doc.ext, doc.size, doc.url, isText, previewable]);
+  }, [doc.ext, doc.label, doc.mimeType, doc.size, doc.url, isNativeApp, isText, onClose, previewable]);
 
   const formattedSize = formatFileSize(actualSize);
   const inlineFallbackUrl = `${doc.url}${doc.url.includes("?") ? "&" : "?"}inline=1&name=${encodeURIComponent(doc.label)}`;
 
   async function handleSaveCopy() {
+    if (isNativeApp) {
+      const existing = sessionDocCache.get(doc.url);
+      if (existing) {
+        await openBlobInNativeViewer(existing.blob, doc.label, doc.mimeType);
+        return;
+      }
+    }
     if (blobUrl) {
       triggerBlobDownload(blobUrl, doc.label);
       return;
@@ -454,10 +557,16 @@ function DocumentViewerDialog({
       const cached = await fetchDocumentBlob(doc.url, doc.ext);
       setBlobUrl(cached.blobUrl);
       setActualSize(cached.size || doc.size || null);
-      triggerBlobDownload(cached.blobUrl, doc.label);
+      if (isNativeApp) {
+        await openBlobInNativeViewer(cached.blob, doc.label, doc.mimeType);
+      } else {
+        triggerBlobDownload(cached.blobUrl, doc.label);
+      }
       markUrlPersistedDownloaded(doc.url);
     } catch {
-      triggerDirectServerDownload(doc.url, doc.label);
+      if (!isNativeApp) {
+        triggerDirectServerDownload(doc.url, doc.label);
+      }
     } finally {
       setLoading(false);
     }
@@ -471,12 +580,16 @@ function DocumentViewerDialog({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-md sm:p-5"
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md ${
+        previewable ? "p-0" : "p-3 sm:p-5"
+      }`}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`auth-fade-up flex w-full flex-col overflow-hidden rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-modal-bg)] text-[var(--chat-text)] shadow-2xl ${
-          previewable ? "h-[86dvh] max-w-4xl" : "max-w-md"
+        className={`auth-fade-up flex w-full flex-col overflow-hidden bg-[var(--chat-modal-bg)] text-[var(--chat-text)] shadow-2xl ${
+          previewable
+            ? "h-[100dvh] max-w-none rounded-none border-0"
+            : "max-w-md rounded-3xl border border-[var(--chat-border)]"
         }`}
       >
         {/* Header */}
@@ -510,7 +623,7 @@ function DocumentViewerDialog({
               onClick={() => void handleSaveCopy()}
               className="rounded-full bg-[var(--chat-accent)] px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-[var(--chat-accent-hover)] disabled:opacity-50"
             >
-              Download
+              {isNativeApp ? "Open" : "Download"}
             </button>
             <button
               type="button"
@@ -558,7 +671,7 @@ function DocumentViewerDialog({
               </div>
             ) : isPdf && (blobUrl || inlineFallbackUrl) ? (
               <iframe
-                src={blobUrl || inlineFallbackUrl}
+                src={`${blobUrl || inlineFallbackUrl}#toolbar=1&view=FitH`}
                 title={doc.label}
                 className="h-full w-full flex-1 border-0 bg-white"
               />
@@ -593,15 +706,21 @@ function DocumentViewerDialog({
                 onClick={() => void handleSaveCopy()}
                 className="rounded-full bg-[var(--chat-accent)] px-5 py-2.5 text-xs font-bold text-white transition hover:bg-[var(--chat-accent-hover)] disabled:opacity-50"
               >
-                {loading ? "Preparing..." : "Download File"}
+                {loading
+                  ? "Preparing..."
+                  : isNativeApp
+                    ? "Open with Phone Viewer"
+                    : "Download File"}
               </button>
-              <button
-                type="button"
-                onClick={handleOpenInNewTab}
-                className="rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] px-5 py-2.5 text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
-              >
-                Open in Browser
-              </button>
+              {!isNativeApp && (
+                <button
+                  type="button"
+                  onClick={handleOpenInNewTab}
+                  className="rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] px-5 py-2.5 text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+                >
+                  Open in Browser
+                </button>
+              )}
             </div>
           </div>
         )}

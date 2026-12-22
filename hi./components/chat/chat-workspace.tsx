@@ -370,6 +370,11 @@ export function ChatWorkspace({
   } | null>(null);
   const [deletingThread, setDeletingThread] = useState(false);
   const [pressingThreadId, setPressingThreadId] = useState<string | null>(null);
+  const [profileRemoteSummary, setProfileRemoteSummary] = useState<{
+    key: string;
+    mediaItems: SerializedMessage[];
+    totalMessageCount: number;
+  } | null>(null);
   const [swipeReply, setSwipeReply] = useState<{
     msgId: string;
     offset: number;
@@ -2724,7 +2729,12 @@ export function ChatWorkspace({
     : user.name;
   const profileDisplaySub = profileViewIsContact
     ? activeThread.handle
-    : user.phoneNumber;
+    : user.username
+      ? `@${user.username} • ${user.phoneNumber}`
+      : user.phoneNumber;
+  const profileStatusNote = profileViewIsContact
+    ? activeThread.noteText ?? null
+    : myNote;
   const profileInitials = profileViewIsContact
     ? activeThread.initials
     : user.name.slice(0, 2).toUpperCase();
@@ -2734,9 +2744,89 @@ export function ChatWorkspace({
   const profileAvatarUrl = profileViewIsContact
     ? activeThread.avatarUrl ?? null
     : user.avatarUrl ?? null;
-  const profileMediaItems = (
-    profileViewIsContact ? activeMessages : Object.values(messagesByThread).flat()
-  ).filter((m) => Boolean(m.attachmentLabel || m.attachmentUrl));
+  const allLoadedMessages = Object.values(messagesByThread).flat();
+  const localProfileMediaItems = (
+    profileViewIsContact ? activeMessages : allLoadedMessages
+  ).filter(
+    (m) =>
+      !m.deletedForEveryone && Boolean(m.attachmentLabel || m.attachmentUrl)
+  );
+  const showMobileProfileScreen =
+    mobileProfileTarget !== null ||
+    (!mobileShowChat && navSection === "profile");
+  const isProfileOpen = showMobileProfileScreen || showDesktopProfile;
+  const profileScopeKey =
+    profileViewIsContact && activeThread ? activeThread.id : "self";
+
+  useEffect(() => {
+    if (!isProfileOpen) return;
+    const controller = new AbortController();
+    const qs =
+      profileViewIsContact && activeThread?.id
+        ? `?conversationId=${encodeURIComponent(activeThread.id)}`
+        : "";
+
+    void (async () => {
+      try {
+        const res = await fetch(`/api/chat/media${qs}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          mediaItems?: SerializedMessage[];
+          totalMessageCount?: number;
+        };
+        if (controller.signal.aborted) return;
+        setProfileRemoteSummary({
+          key: profileScopeKey,
+          mediaItems: Array.isArray(data.mediaItems) ? data.mediaItems : [],
+          totalMessageCount:
+            typeof data.totalMessageCount === "number"
+              ? data.totalMessageCount
+              : 0,
+        });
+      } catch {
+        // Ignore abort / transient fetch errors.
+      }
+    })();
+
+    return () => {
+      controller.abort();
+    };
+  }, [isProfileOpen, profileScopeKey, profileViewIsContact, activeThread?.id]);
+
+  const matchedRemoteSummary =
+    profileRemoteSummary?.key === profileScopeKey
+      ? profileRemoteSummary
+      : null;
+  const mergedMediaMap = new Map<string, SerializedMessage>();
+  for (const item of localProfileMediaItems) {
+    mergedMediaMap.set(item.id, item);
+  }
+  for (const item of matchedRemoteSummary?.mediaItems ?? []) {
+    if (!mergedMediaMap.has(item.id)) {
+      mergedMediaMap.set(item.id, item);
+    }
+  }
+  const profileMediaItems = Array.from(mergedMediaMap.values()).sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt)
+  );
+  const localProfileMessageCount = profileViewIsContact
+    ? activeMessages.length
+    : allLoadedMessages.length;
+  const profileMessageCount = Math.max(
+    localProfileMessageCount,
+    matchedRemoteSummary?.totalMessageCount ?? 0
+  );
+  const profileMediaLoading =
+    isProfileOpen &&
+    matchedRemoteSummary === null &&
+    localProfileMediaItems.length === 0;
+
+  const profileBookmarkedMessages = allLoadedMessages.filter((m) =>
+    bookmarkedMessageIds.has(m.id)
+  );
   const profileLocked =
     profileViewIsContact && activeThread
       ? lockedThreadIds.has(activeThread.id)
@@ -2746,25 +2836,22 @@ export function ChatWorkspace({
       ? favoriteThreadIds.has(activeThread.id)
       : false;
 
-  const showMobileProfileScreen =
-    mobileProfileTarget !== null ||
-    (!mobileShowChat && navSection === "profile");
-
   const profileProps = {
     user,
     onUserUpdated: setUser,
     displayName: profileDisplayName,
     displaySubtitle: profileDisplaySub,
+    statusNote: profileStatusNote,
     initials: profileInitials,
     avatarGradient: profileGradient,
     avatarUrl: profileAvatarUrl,
     onViewAvatar: (url: string) => setLightboxImageUrl(url),
+    onOpenDocument: (doc: DocumentOpenPayload) => setViewingDocument(doc),
     isContactView: profileViewIsContact,
-    messageCount: profileViewIsContact
-      ? activeMessages.length
-      : Object.values(messagesByThread).flat().length,
+    messageCount: profileMessageCount,
     chatCount: threads.length,
     mediaItems: profileMediaItems,
+    loadingMedia: profileMediaLoading,
     soundEnabled,
     onToggleSound: () => setSoundEnabled((prev) => !prev),
     mediaVisible,
@@ -2774,6 +2861,8 @@ export function ChatWorkspace({
       if (activeThread) toggleFavorite(activeThread.id);
     },
     bookmarkedCount: bookmarkedMessageIds.size,
+    bookmarkedMessages: profileBookmarkedMessages,
+    onToggleBookmark: toggleBookmark,
     onOpenBookmarks: () => {
       setShowBookmarkedOnly((prev) => !prev);
       setMobileProfileTarget(null);
@@ -2783,6 +2872,14 @@ export function ChatWorkspace({
       if (activeThread) toggleLock(activeThread.id);
     },
     onOpenEditProfile: () => setActiveModal("profile"),
+    onOpenEditNote: () => {
+      setNoteDraft(myNote);
+      setEditingNote(true);
+    },
+    onOpenChats: () => {
+      setMobileProfileTarget(null);
+      setNavSection("chats");
+    },
     onOpenProfilePhoto: () => setProfilePhotoOpen(true),
     onMarkAllRead: handleMarkAllRead,
     appThemeId,
@@ -3133,7 +3230,7 @@ export function ChatWorkspace({
 
       {/* Mobile Fullscreen Profile View (Screen 3) */}
       {showMobileProfileScreen && (
-        <section className="flex h-full w-full md:hidden">
+        <section className="h-full min-h-0 w-full flex-1 overflow-hidden md:hidden">
           <ChatProfilePanel
             {...profileProps}
             onBack={() => {
