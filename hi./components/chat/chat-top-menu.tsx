@@ -149,11 +149,11 @@ export function ChatTopMenu({
     }
   }
 
-  async function handleLogoutAndRedirect(target: string) {
+  async function handleLogoutAndRedirect(target = "/") {
     setLoggingOut(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
-      router.push(target);
+      router.replace(target);
       router.refresh();
     } finally {
       setLoggingOut(false);
@@ -371,7 +371,7 @@ export function ChatTopMenu({
               <button
                 type="button"
                 disabled={loggingOut}
-                onClick={() => handleLogoutAndRedirect("/login")}
+                onClick={() => handleLogoutAndRedirect("/")}
                 className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[#E5484D] transition hover:bg-red-500/15 disabled:opacity-60"
               >
                 <svg

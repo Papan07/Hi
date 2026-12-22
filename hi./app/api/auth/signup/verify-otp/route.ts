@@ -76,7 +76,7 @@ export async function POST(request: Request) {
       select: USER_PUBLIC_SELECT,
     });
 
-    await setSessionCookie(user.id, user.email, false);
+    await setSessionCookie(user.id, user.email, true);
 
     return NextResponse.json({ ok: true, user }, { status: 201 });
   } catch (err) {

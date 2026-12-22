@@ -138,11 +138,11 @@ export function ChatSettingsModal({
     }
   }
 
-  async function handleLogoutAndRedirect(target: string) {
+  async function handleLogoutAndRedirect(target = "/") {
     setLoggingOut(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
-      router.push(target);
+      router.replace(target);
       router.refresh();
     } finally {
       setLoggingOut(false);
@@ -614,7 +614,7 @@ export function ChatSettingsModal({
               <button
                 type="button"
                 disabled={loggingOut}
-                onClick={() => handleLogoutAndRedirect("/login")}
+                onClick={() => handleLogoutAndRedirect("/")}
                 className="w-full rounded-full bg-red-500/12 px-4 py-2.5 text-sm font-bold text-[#D93848] transition hover:bg-red-500/20 disabled:opacity-60"
               >
                 {loggingOut ? "Signing out..." : "Sign out"}

@@ -328,11 +328,11 @@ export function ChatSettingsPanel({
     }
   }
 
-  async function handleLogout(target = "/login") {
+  async function handleLogout(target = "/") {
     setLoggingOut(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
-      router.push(target);
+      router.replace(target);
       router.refresh();
     } finally {
       setLoggingOut(false);
@@ -695,7 +695,7 @@ export function ChatSettingsPanel({
                 <button
                   type="button"
                   disabled={loggingOut}
-                  onClick={() => void handleLogout("/login")}
+                  onClick={() => void handleLogout("/")}
                   className="rounded-full bg-[var(--chat-surface)] px-5 py-2.5 text-xs font-bold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-60"
                 >
                   {loggingOut ? "Logging out..." : "Log out"}

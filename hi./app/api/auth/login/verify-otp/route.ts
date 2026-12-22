@@ -22,7 +22,8 @@ export async function POST(request: Request) {
           : "";
     const identifier = rawIdentifier.trim();
     const otp = typeof body?.otp === "string" ? body.otp : "";
-    const rememberMe = Boolean(body?.rememberMe);
+    const rememberMe =
+      body?.rememberMe === undefined ? true : Boolean(body.rememberMe);
 
     if (!identifier) {
       throw new AuthFlowError("Please enter your username or email.", 400);
