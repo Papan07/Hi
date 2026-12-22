@@ -369,6 +369,7 @@ export function ChatWorkspace({
     mode: "clear" | "delete";
   } | null>(null);
   const [deletingThread, setDeletingThread] = useState(false);
+  const [pressingThreadId, setPressingThreadId] = useState<string | null>(null);
   const [swipeReply, setSwipeReply] = useState<{
     msgId: string;
     offset: number;
@@ -421,6 +422,8 @@ export function ChatWorkspace({
   const threadLongPressTimerRef = useRef<number | null>(null);
   const threadLongPressFiredRef = useRef(false);
   const threadTouchOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const pressingClearTimerRef = useRef<number | null>(null);
+  const openThreadTimerRef = useRef<number | null>(null);
 
   const canGoBackInApp = Boolean(
     lightboxImageUrl ||
@@ -2141,12 +2144,52 @@ export function ChatWorkspace({
     setMessageMenu({ msg, x: Math.max(12, x), y: Math.max(12, y) });
   }
 
-  function clearThreadLongPressTimer() {
+  function clearThreadLongPressTimer(clearPressImmediately = true) {
     if (threadLongPressTimerRef.current !== null) {
       window.clearTimeout(threadLongPressTimerRef.current);
       threadLongPressTimerRef.current = null;
     }
     threadTouchOriginRef.current = null;
+    if (clearPressImmediately) {
+      if (pressingClearTimerRef.current !== null) {
+        window.clearTimeout(pressingClearTimerRef.current);
+        pressingClearTimerRef.current = null;
+      }
+      setPressingThreadId(null);
+    }
+  }
+
+  function scheduleClearPressingThread(delayMs = 180) {
+    if (pressingClearTimerRef.current !== null) {
+      window.clearTimeout(pressingClearTimerRef.current);
+    }
+    pressingClearTimerRef.current = window.setTimeout(() => {
+      pressingClearTimerRef.current = null;
+      setPressingThreadId(null);
+    }, delayMs);
+  }
+
+  function handleThreadRowClick(thread: SerializedThread) {
+    if (threadLongPressFiredRef.current) {
+      threadLongPressFiredRef.current = false;
+      setPressingThreadId(null);
+      return;
+    }
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      if (openThreadTimerRef.current !== null) {
+        window.clearTimeout(openThreadTimerRef.current);
+      }
+      setPressingThreadId(thread.id);
+      void loadMessages(thread.id, Boolean(messagesByThread[thread.id]));
+      openThreadTimerRef.current = window.setTimeout(() => {
+        openThreadTimerRef.current = null;
+        setPressingThreadId(null);
+        selectThread(thread.id);
+      }, 90);
+      return;
+    }
+    setPressingThreadId(null);
+    selectThread(thread.id);
   }
 
   function startThreadLongPress(
@@ -2155,6 +2198,7 @@ export function ChatWorkspace({
   ) {
     clearThreadLongPressTimer();
     threadLongPressFiredRef.current = false;
+    setPressingThreadId(thread.id);
     const touch = event.touches[0];
     if (touch) {
       threadTouchOriginRef.current = { x: touch.clientX, y: touch.clientY };
@@ -3502,6 +3546,7 @@ export function ChatWorkspace({
               ) : (
                 filteredThreads.map((thread) => {
                   const isSelected = activeThread?.id === thread.id;
+                  const isPressing = pressingThreadId === thread.id;
                   const peerOnline =
                     !thread.isSelf && onlineUserIds.has(thread.peerId);
                   const peerTyping = Boolean(typingByThread[thread.id]);
@@ -3510,27 +3555,35 @@ export function ChatWorkspace({
                     <button
                       key={thread.id}
                       type="button"
-                      onClick={() => {
-                        if (threadLongPressFiredRef.current) {
-                          threadLongPressFiredRef.current = false;
-                          return;
-                        }
-                        selectThread(thread.id);
-                      }}
+                      onClick={() => handleThreadRowClick(thread)}
+                      onMouseDown={() => setPressingThreadId(thread.id)}
+                      onMouseUp={() => scheduleClearPressingThread(140)}
+                      onMouseLeave={() => clearThreadLongPressTimer()}
                       onContextMenu={(e) => openThreadContextMenu(thread, e)}
                       onTouchStart={(e) => startThreadLongPress(thread, e)}
                       onTouchMove={handleThreadTouchMove}
-                      onTouchEnd={clearThreadLongPressTimer}
-                      onTouchCancel={clearThreadLongPressTimer}
+                      onTouchEnd={() => {
+                        clearThreadLongPressTimer(false);
+                        scheduleClearPressingThread(180);
+                      }}
+                      onTouchCancel={() => clearThreadLongPressTimer()}
                       style={{ WebkitTouchCallout: "none" }}
-                      className={`flex w-full select-none items-center gap-3.5 rounded-[20px] px-3.5 py-3 text-left transition ${isSelected
-                        ? "bg-[var(--chat-surface-strong)]"
-                        : "hover:bg-[var(--chat-surface)]"
-                        }`}
+                      className={`flex w-full select-none items-center gap-3.5 rounded-[20px] px-3.5 py-3 text-left transition duration-100 ${
+                        isPressing
+                          ? "scale-[0.985] bg-[var(--chat-surface-strong)]"
+                          : isSelected
+                            ? "md:bg-[var(--chat-surface-strong)]"
+                            : "md:hover:bg-[var(--chat-surface)]"
+                      }`}
                     >
                       <div
-                        className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${thread.avatarBg} text-sm font-bold text-[#232234] ${isSelected ? "ring-[2.5px] ring-[var(--chat-panel-bg,#FFFFFF)]" : ""
-                          }`}
+                        className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${thread.avatarBg} text-sm font-bold text-[#232234] ${
+                          isPressing
+                            ? "ring-[2.5px] ring-[var(--chat-panel-bg,#FFFFFF)]"
+                            : isSelected
+                              ? "md:ring-[2.5px] md:ring-[var(--chat-panel-bg,#FFFFFF)]"
+                              : ""
+                        }`}
                       >
                         <AvatarContent
                           avatarUrl={thread.avatarUrl}
