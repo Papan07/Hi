@@ -3,7 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { handleAuthRouteError } from "@/lib/auth/http";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getCurrentUser } from "@/lib/auth/session";
-import { findUserByIdentifier } from "@/lib/auth/user";
+import {
+  findUserByIdentifier,
+  findUserByPhoneNumber,
+} from "@/lib/auth/user";
 import {
   listUserConversations,
   orderedUserPair,
@@ -33,6 +36,7 @@ export async function POST(request: Request) {
     const body = (await request.json().catch(() => null)) as {
       recipientId?: unknown;
       identifier?: unknown;
+      phoneNumber?: unknown;
     } | null;
 
     let targetUserId =
@@ -41,16 +45,31 @@ export async function POST(request: Request) {
     if (!targetUserId) {
       const identifier =
         typeof body?.identifier === "string" ? body.identifier.trim() : "";
-      if (!identifier) {
+      const phoneNumber =
+        typeof body?.phoneNumber === "string" ? body.phoneNumber.trim() : "";
+
+      if (!identifier && !phoneNumber) {
         throw new AuthFlowError(
-          "Please select a user or enter a username/email.",
+          "Please select a user or enter a username, email, or phone number.",
           400
         );
       }
-      const targetUser = await findUserByIdentifier(identifier);
+
+      let targetUser: { id: string } | null = identifier
+        ? await findUserByIdentifier(identifier)
+        : null;
+
+      if (!targetUser && phoneNumber) {
+        targetUser = await findUserByPhoneNumber(phoneNumber);
+      }
+
+      if (!targetUser && identifier && /\d{7,}/.test(identifier.replace(/\D/g, ""))) {
+        targetUser = await findUserByPhoneNumber(identifier);
+      }
+
       if (!targetUser) {
         throw new AuthFlowError(
-          "No registered user found with that username or email.",
+          "No registered user found with that username or phone number.",
           404
         );
       }

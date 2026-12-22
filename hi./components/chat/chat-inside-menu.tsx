@@ -14,64 +14,64 @@ export const CHAT_THEMES: ChatThemePreset[] = [
   {
     id: "default",
     name: "Match App Theme",
-    swatch: "from-[#E9A87B] via-[#78244C] to-[#F5F2FC]",
+    swatch: "from-[#452F56] via-[#DCE6E4] to-[#4B6396]",
     background: "",
   },
   {
-    id: "amber-plum",
-    name: "Amber & Plum",
-    mode: "dark",
-    swatch: "from-[#E9A87B] via-[#78244C] to-[#121013]",
+    id: "hiee-horizon",
+    name: "Hiee! Sage Horizon",
+    mode: "light",
+    swatch: "from-[#DCE6E4] via-[#E6E8DE] to-[#F0DEC4]",
     background:
-      "radial-gradient(circle at 75% 42%, rgba(233,168,123,0.34), rgba(120,36,76,0.28) 46%, #121013 84%)",
+      "linear-gradient(180deg, #DCE6E4 0%, #E6E8DE 58%, #F0DEC4 100%)",
+  },
+  {
+    id: "olive-breeze",
+    name: "Sage & Olive",
+    mode: "light",
+    swatch: "from-[#DAE6E0] via-[#E7EAD6] to-[#376355]",
+    background:
+      "linear-gradient(180deg, #DAE6E0 0%, #E7EAD6 58%, #F0E3C7 100%)",
+  },
+  {
+    id: "terracotta-cream",
+    name: "Terracotta Cream",
+    mode: "light",
+    swatch: "from-[#EFE3DF] via-[#F6DFC6] to-[#B85038]",
+    background:
+      "linear-gradient(180deg, #EFE3DF 0%, #F3E9E0 58%, #F6DFC6 100%)",
+  },
+  {
+    id: "slate-sky",
+    name: "Slate & Periwinkle",
+    mode: "light",
+    swatch: "from-[#DCE4F0] via-[#D7E3F5] to-[#36558F]",
+    background:
+      "linear-gradient(180deg, #DCE4F0 0%, #E5EAF2 58%, #EFE5D8 100%)",
   },
   {
     id: "midnight-plum",
     name: "Midnight Plum",
     mode: "dark",
-    swatch: "from-[#9E325B] via-[#5A1C46] to-[#121013]",
+    swatch: "from-[#2D1E3B] via-[#1C1826] to-[#4B6396]",
     background:
-      "radial-gradient(circle at 72% 35%, rgba(158,50,91,0.42), rgba(74,19,56,0.34) 48%, #121013 84%)",
+      "linear-gradient(180deg, #1B1927 0%, #1F1D2E 58%, #2B2133 100%)",
   },
   {
-    id: "peach-dusk",
-    name: "Peach Dusk",
+    id: "midnight-slate",
+    name: "Midnight Slate",
     mode: "dark",
-    swatch: "from-[#FCE6CF] via-[#D66870] to-[#1A1316]",
+    swatch: "from-[#1E2F54] via-[#151C28] to-[#36558F]",
     background:
-      "radial-gradient(circle at 70% 38%, rgba(252,230,207,0.32), rgba(214,104,112,0.26) 45%, #121013 84%)",
+      "linear-gradient(180deg, #151D2B 0%, #172130 58%, #1E2534 100%)",
   },
   {
-    id: "emerald-night",
-    name: "Emerald Night",
+    id: "forest-dusk",
+    name: "Forest Dusk",
     mode: "dark",
-    swatch: "from-[#34D399] via-[#115E59] to-[#0F1413]",
+    swatch: "from-[#1F3D34] via-[#151F1C] to-[#376355]",
     background:
-      "radial-gradient(circle at 75% 40%, rgba(52,211,153,0.24), rgba(17,94,89,0.3) 48%, #101312 84%)",
-  },
-  {
-    id: "ocean-velvet",
-    name: "Ocean Velvet",
-    mode: "dark",
-    swatch: "from-[#60A5FA] via-[#312E81] to-[#101116]",
-    background:
-      "radial-gradient(circle at 74% 38%, rgba(96,165,250,0.28), rgba(49,46,129,0.32) 48%, #101116 84%)",
-  },
-  {
-    id: "daylight-sky",
-    name: "Daylight Sky (Light)",
-    mode: "light",
-    swatch: "from-[#FFFFFF] via-[#BFDBFE] to-[#93C5FD]",
-    background:
-      "radial-gradient(circle at 74% 38%, rgba(147,197,253,0.45), rgba(219,234,254,0.45) 48%, #F8FAFC 86%)",
-  },
-  {
-    id: "sakura-cream",
-    name: "Sakura Cream (Light)",
-    mode: "light",
-    swatch: "from-[#FFF1F2] via-[#FECDD3] to-[#FDA4AF]",
-    background:
-      "radial-gradient(circle at 74% 38%, rgba(253,164,175,0.38), rgba(254,226,226,0.4) 48%, #FFFBF7 86%)",
+      "linear-gradient(180deg, #15211E 0%, #172521 58%, #212820 100%)",
   },
 ];
 
@@ -85,6 +85,7 @@ interface ChatInsideMenuProps {
   onToggleBlock: () => void;
   onSelectTheme: (themeId: string) => void;
   onReportSubmit: (reason: string) => void;
+  triggerClassName?: string;
 }
 
 const REPORT_REASONS = [
@@ -104,6 +105,7 @@ export function ChatInsideMenu({
   onToggleBlock,
   onSelectTheme,
   onReportSubmit,
+  triggerClassName = "h-9 w-9 text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]",
 }: ChatInsideMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -130,7 +132,7 @@ export function ChatInsideMenu({
           onClick={() => setMenuOpen((prev) => !prev)}
           aria-label="Conversation options"
           aria-expanded={menuOpen}
-          className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+          className={`flex items-center justify-center rounded-full transition ${triggerClassName}`}
         >
           <svg
             aria-hidden="true"

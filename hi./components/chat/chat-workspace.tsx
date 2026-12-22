@@ -3,11 +3,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AuthUser } from "@/components/auth-portal";
+import { BrandLogo } from "@/components/brand-logo";
 import { createClient as createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { sendUserBroadcast } from "@/lib/chat/supabase-realtime-client";
 import { CHAT_THEMES, ChatInsideMenu } from "@/components/chat/chat-inside-menu";
+import { ChatCallsPanel, type CallLogEntry } from "@/components/chat/chat-calls-panel";
 import { ChatProfilePanel } from "@/components/chat/chat-profile-panel";
+import { MobileSaveContactModal } from "@/components/chat/mobile-save-contact-modal";
+import { ChatPeoplePanel } from "@/components/chat/chat-people-panel";
+import {
+  ChatSettingsPanel,
+  type ChatBubbleStyle,
+  type ChatTextSize,
+} from "@/components/chat/chat-settings-panel";
+import { ChatStatusPanel } from "@/components/chat/chat-status-panel";
+import {
+  ChatSettingsModal,
+  type SettingsTab,
+} from "@/components/chat/chat-settings-modal";
+import { ChatThemeModal } from "@/components/chat/chat-theme-modal";
+import { ChatThemePanel } from "@/components/chat/chat-theme-panel";
 import { ChatTopMenu } from "@/components/chat/chat-top-menu";
+import { HieeAiChat, HieeAiIcon } from "@/components/chat/hiee-ai-chat";
+import { ProfilePhotoModal } from "@/components/chat/profile-photo-modal";
 import { CameraCaptureModal } from "@/components/chat/camera-capture-modal";
 import { EmojiPickerPopover } from "@/components/chat/emoji-picker";
 import { MediaPreviewModal } from "@/components/chat/media-preview-modal";
@@ -18,11 +36,17 @@ import {
 } from "@/components/chat/voice-message-player";
 import { WebRtcCallOverlay } from "@/components/chat/webrtc-call-overlay";
 import {
+  APP_ACCENT_STORAGE_KEY,
   APP_THEME_STORAGE_KEY,
   DEFAULT_APP_THEME_ID,
   getAppTheme,
   getThemeStyleObject,
 } from "@/lib/chat/themes";
+import {
+  loadSavedContacts,
+  persistSavedContacts,
+  type SavedContact,
+} from "@/lib/chat/saved-contacts";
 import type {
   ChatDirectoryUser,
   SerializedMessage,
@@ -35,6 +59,10 @@ function createTempMessageId(): string {
   return `temp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function createCallLogId(): string {
+  return `call_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
 function createVoiceFileName(ext: string): string {
   return `voice-${Date.now()}.${ext}`;
 }
@@ -44,7 +72,14 @@ function getCurrentTimestampMs(): number {
 }
 
 type ChatTab = "all" | "favorites" | "unread" | "people";
-type NavSection = "chats" | "calls" | "updates" | "profile";
+type NavSection =
+  | "chats"
+  | "people"
+  | "calls"
+  | "updates"
+  | "settings"
+  | "theme"
+  | "profile";
 
 interface ChatWorkspaceProps {
   initialUser: AuthUser;
@@ -75,6 +110,19 @@ export function ChatWorkspace({
   const [activeTab, setActiveTab] = useState<ChatTab>("all");
   const [navSection, setNavSection] = useState<NavSection>("chats");
   const [mobileShowChat, setMobileShowChat] = useState(false);
+  const [showMobileAddContact, setShowMobileAddContact] = useState(false);
+  const [showMobileSettingsDetail, setShowMobileSettingsDetail] =
+    useState(false);
+  const [showMobileCallsDetail, setShowMobileCallsDetail] = useState(false);
+  const [showMobileStatusViewer, setShowMobileStatusViewer] = useState(false);
+  const [mobileSaveContactOpen, setMobileSaveContactOpen] = useState(false);
+  const [profilePhotoOpen, setProfilePhotoOpen] = useState(false);
+  const [hieeAiOpen, setHieeAiOpen] = useState(false);
+  const [savedContacts, setSavedContacts] = useState<SavedContact[]>([]);
+  const [savedContactToast, setSavedContactToast] = useState<string | null>(
+    null
+  );
+  const [callLogs, setCallLogs] = useState<CallLogEntry[]>([]);
   const [mobileProfileTarget, setMobileProfileTarget] = useState<
     "self" | "contact" | null
   >(null);
@@ -83,7 +131,6 @@ export function ChatWorkspace({
   >("contact");
   const [showDesktopProfile, setShowDesktopProfile] = useState(false);
   const [showDesktopSidebar, setShowDesktopSidebar] = useState(true);
-  const [searchOpen, setSearchOpen] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [draft, setDraft] = useState("");
@@ -141,10 +188,35 @@ export function ChatWorkspace({
   const [savingNote, setSavingNote] = useState(false);
 
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [readReceiptsEnabled, setReadReceiptsEnabled] = useState(true);
+  const [showOnlineStatus, setShowOnlineStatus] = useState(false);
+  const [enterKeySends, setEnterKeySends] = useState(true);
+  const [chatTextSize, setChatTextSize] = useState<ChatTextSize>("Small");
+  const [bubbleStyle, setBubbleStyle] = useState<ChatBubbleStyle>("Rounded");
   const [appThemeId, setAppThemeId] = useState<string>(DEFAULT_APP_THEME_ID);
-  const [externalModal, setExternalModal] = useState<
-    "profile" | "switch" | "theme" | null
+  const [appAccentColor, setAppAccentColor] = useState<string | null>(null);
+  const [activeModal, setActiveModal] = useState<
+    "profile" | "settings" | "switch" | "theme" | null
   >(null);
+
+  function handleOpenMenuModal(
+    modal: "profile" | "settings" | "switch" | "theme"
+  ) {
+    if (modal === "settings") {
+      setNavSection("settings");
+      setShowMobileSettingsDetail(false);
+      setShowDesktopProfile(false);
+      setActiveModal(null);
+      return;
+    }
+    if (modal === "theme") {
+      setNavSection("theme");
+      setShowDesktopProfile(false);
+      setActiveModal(null);
+      return;
+    }
+    setActiveModal(modal);
+  }
 
   // New chat modal state
   const [newChatOpen, setNewChatOpen] = useState(false);
@@ -179,6 +251,7 @@ export function ChatWorkspace({
   >(new Map());
   const lastTypingEmitRef = useRef(0);
   const messageInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const voiceStreamRef = useRef<MediaStream | null>(null);
@@ -198,17 +271,111 @@ export function ChatWorkspace({
         if (saved) {
           setAppThemeId(saved);
         }
+        const savedAccent = window.localStorage.getItem(APP_ACCENT_STORAGE_KEY);
+        if (savedAccent) {
+          setAppAccentColor(savedAccent);
+        }
+        const savedCallLogs = window.localStorage.getItem(
+          `hi_call_logs_${initialUser.id}`
+        );
+        if (savedCallLogs) {
+          const parsed = JSON.parse(savedCallLogs) as CallLogEntry[];
+          if (Array.isArray(parsed)) {
+            setCallLogs(parsed);
+          }
+        }
+        setSavedContacts(loadSavedContacts(initialUser.id));
+        const cachedAvatar = window.localStorage.getItem(
+          `hi_user_avatar_${initialUser.id}`
+        );
+        if (cachedAvatar) {
+          setUser((prev) =>
+            prev.avatarUrl ? prev : { ...prev, avatarUrl: cachedAvatar }
+          );
+        }
       } catch {
         // Ignore storage read errors in restricted environments.
       }
     }, 0);
-    return () => clearTimeout(timer);
-  }, []);
+
+    let cancelled = false;
+    void fetch("/api/auth/avatar")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { avatarUrl?: string | null } | null) => {
+        if (cancelled || !data) return;
+        const serverUrl = data.avatarUrl ?? null;
+        setUser((prev) => ({ ...prev, avatarUrl: serverUrl }));
+        try {
+          if (serverUrl) {
+            window.localStorage.setItem(
+              `hi_user_avatar_${initialUser.id}`,
+              serverUrl
+            );
+          } else {
+            window.localStorage.removeItem(`hi_user_avatar_${initialUser.id}`);
+          }
+        } catch {
+          // Ignore storage write errors.
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [initialUser.id]);
+
+  function handleSaveContact(contact: SavedContact) {
+    setSavedContacts((prev) => {
+      const filtered = prev.filter((item) => {
+        if (item.id === contact.id) return false;
+        if (
+          contact.matchedUserId &&
+          item.matchedUserId === contact.matchedUserId
+        ) {
+          return false;
+        }
+        return true;
+      });
+      const next = [contact, ...filtered];
+      persistSavedContacts(user.id, next);
+      return next;
+    });
+    setSavedContactToast(`${contact.name} saved to People`);
+    setTimeout(() => {
+      setSavedContactToast((prev) =>
+        prev === `${contact.name} saved to People` ? null : prev
+      );
+    }, 2600);
+  }
 
   function handleSelectAppTheme(nextThemeId: string) {
     setAppThemeId(nextThemeId);
+    setAppAccentColor(null);
     try {
       window.localStorage.setItem(APP_THEME_STORAGE_KEY, nextThemeId);
+      window.localStorage.removeItem(APP_ACCENT_STORAGE_KEY);
+    } catch {
+      // Ignore storage write errors.
+    }
+  }
+
+  function handleApplyCustomTheme(next: {
+    themeId: string;
+    accentColor: string | null;
+    textSize: ChatTextSize;
+  }) {
+    setAppThemeId(next.themeId);
+    setAppAccentColor(next.accentColor);
+    setChatTextSize(next.textSize);
+    try {
+      window.localStorage.setItem(APP_THEME_STORAGE_KEY, next.themeId);
+      if (next.accentColor) {
+        window.localStorage.setItem(APP_ACCENT_STORAGE_KEY, next.accentColor);
+      } else {
+        window.localStorage.removeItem(APP_ACCENT_STORAGE_KEY);
+      }
     } catch {
       // Ignore storage write errors.
     }
@@ -288,11 +455,11 @@ export function ChatWorkspace({
         prev.map((t) =>
           t.id === threadId
             ? {
-                ...t,
-                unreadCount: 0,
-                pinnedMessageId: data.pinnedMessageId,
-                pinnedText: data.pinnedText,
-              }
+              ...t,
+              unreadCount: 0,
+              pinnedMessageId: data.pinnedMessageId,
+              pinnedText: data.pinnedText,
+            }
             : t
         )
       );
@@ -409,17 +576,17 @@ export function ChatWorkspace({
           return prev.map((t) =>
             t.id === conversationId
               ? {
-                  ...t,
-                  lastMessageText: message.text,
-                  lastMessageSenderIsMe: message.sender === "me",
-                  lastMessageRead: message.read,
-                  lastMessageTime: message.time,
-                  updatedAt: message.createdAt,
-                  unreadCount:
-                    message.sender === "them" && !isViewing
-                      ? t.unreadCount + 1
-                      : t.unreadCount,
-                }
+                ...t,
+                lastMessageText: message.text,
+                lastMessageSenderIsMe: message.sender === "me",
+                lastMessageRead: message.read,
+                lastMessageTime: message.time,
+                updatedAt: message.createdAt,
+                unreadCount:
+                  message.sender === "them" && !isViewing
+                    ? t.unreadCount + 1
+                    : t.unreadCount,
+              }
               : t
           );
         });
@@ -454,13 +621,13 @@ export function ChatWorkspace({
             prev.map((t) =>
               t.id === payload.conversationId
                 ? {
-                    ...t,
-                    lastMessageText: nextPreview.lastMessageText,
-                    lastMessageSenderIsMe: nextPreview.lastMessageSenderIsMe,
-                    lastMessageRead: nextPreview.lastMessageRead,
-                    lastMessageTime:
-                      nextPreview.lastMessageTime || t.lastMessageTime,
-                  }
+                  ...t,
+                  lastMessageText: nextPreview.lastMessageText,
+                  lastMessageSenderIsMe: nextPreview.lastMessageSenderIsMe,
+                  lastMessageRead: nextPreview.lastMessageRead,
+                  lastMessageTime:
+                    nextPreview.lastMessageTime || t.lastMessageTime,
+                }
                 : t
             )
           );
@@ -496,13 +663,13 @@ export function ChatWorkspace({
             prev.map((t) =>
               t.id === payload.conversationId
                 ? {
-                    ...t,
-                    lastMessageText: nextPreview.lastMessageText,
-                    lastMessageSenderIsMe: nextPreview.lastMessageSenderIsMe,
-                    lastMessageRead: nextPreview.lastMessageRead,
-                    lastMessageTime:
-                      nextPreview.lastMessageTime || t.lastMessageTime,
-                  }
+                  ...t,
+                  lastMessageText: nextPreview.lastMessageText,
+                  lastMessageSenderIsMe: nextPreview.lastMessageSenderIsMe,
+                  lastMessageRead: nextPreview.lastMessageRead,
+                  lastMessageTime:
+                    nextPreview.lastMessageTime || t.lastMessageTime,
+                }
                 : t
             )
           );
@@ -548,10 +715,10 @@ export function ChatWorkspace({
           prev.map((t) =>
             t.id === payload.conversationId
               ? {
-                  ...t,
-                  pinnedMessageId: payload.pinnedMessageId,
-                  pinnedText: payload.pinnedText,
-                }
+                ...t,
+                pinnedMessageId: payload.pinnedMessageId,
+                pinnedText: payload.pinnedText,
+              }
               : t
           )
         );
@@ -811,12 +978,12 @@ export function ChatWorkspace({
       attachmentDuration: attachment?.attachmentDuration ?? null,
       ...(replyTo
         ? {
-            replyTo: {
-              id: replyTo.id,
-              senderName: replyTo.senderName,
-              text: replyTo.text,
-            },
-          }
+          replyTo: {
+            id: replyTo.id,
+            senderName: replyTo.senderName,
+            text: replyTo.text,
+          },
+        }
         : {}),
     };
 
@@ -870,13 +1037,13 @@ export function ChatWorkspace({
         prev.map((t) =>
           t.id === activeThread.id
             ? {
-                ...t,
-                lastMessageText: saved.text,
-                lastMessageSenderIsMe: true,
-                lastMessageRead: saved.read,
-                lastMessageTime: saved.time,
-                updatedAt: saved.createdAt,
-              }
+              ...t,
+              lastMessageText: saved.text,
+              lastMessageSenderIsMe: true,
+              lastMessageRead: saved.read,
+              lastMessageTime: saved.time,
+              updatedAt: saved.createdAt,
+            }
             : t
         )
       );
@@ -1167,13 +1334,13 @@ export function ChatWorkspace({
           prev.map((t) =>
             t.id === activeThread.id
               ? {
-                  ...t,
-                  lastMessageText: nextPreview.lastMessageText,
-                  lastMessageSenderIsMe: nextPreview.lastMessageSenderIsMe,
-                  lastMessageRead: nextPreview.lastMessageRead,
-                  lastMessageTime:
-                    nextPreview.lastMessageTime || t.lastMessageTime,
-                }
+                ...t,
+                lastMessageText: nextPreview.lastMessageText,
+                lastMessageSenderIsMe: nextPreview.lastMessageSenderIsMe,
+                lastMessageRead: nextPreview.lastMessageRead,
+                lastMessageTime:
+                  nextPreview.lastMessageTime || t.lastMessageTime,
+              }
               : t
           )
         );
@@ -1244,13 +1411,13 @@ export function ChatWorkspace({
           prev.map((t) =>
             t.id === activeThread.id
               ? {
-                  ...t,
-                  lastMessageText: nextPreview.lastMessageText,
-                  lastMessageSenderIsMe: nextPreview.lastMessageSenderIsMe,
-                  lastMessageRead: nextPreview.lastMessageRead,
-                  lastMessageTime:
-                    nextPreview.lastMessageTime || t.lastMessageTime,
-                }
+                ...t,
+                lastMessageText: nextPreview.lastMessageText,
+                lastMessageSenderIsMe: nextPreview.lastMessageSenderIsMe,
+                lastMessageRead: nextPreview.lastMessageRead,
+                lastMessageTime:
+                  nextPreview.lastMessageTime || t.lastMessageTime,
+              }
               : t
           )
         );
@@ -1325,10 +1492,10 @@ export function ChatWorkspace({
         prev.map((t) =>
           t.id === activeThread.id
             ? {
-                ...t,
-                pinnedMessageId: data.pinnedMessageId,
-                pinnedText: data.pinnedText,
-              }
+              ...t,
+              pinnedMessageId: data.pinnedMessageId,
+              pinnedText: data.pinnedText,
+            }
             : t
         )
       );
@@ -1338,13 +1505,14 @@ export function ChatWorkspace({
   }
 
   async function handleMarkAllRead() {
-    await fetch("/api/chat/read-all", { method: "POST" }).catch(() => {});
+    await fetch("/api/chat/read-all", { method: "POST" }).catch(() => { });
     setThreads((prev) => prev.map((t) => ({ ...t, unreadCount: 0 })));
   }
 
   async function startChatWith(payload: {
     recipientId?: string;
     identifier?: string;
+    phoneNumber?: string;
   }) {
     setNewChatError(null);
     try {
@@ -1377,6 +1545,55 @@ export function ChatWorkspace({
     }
   }
 
+  async function handleUpdateStatusQuick(nextNote: string) {
+    const response = await fetch("/api/chat/note", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ statusNote: nextNote }),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      statusNote?: string | null;
+    };
+    if (response.ok) {
+      setMyNote(data.statusNote || "Available to chat ✨");
+    }
+  }
+
+  async function handleReplyToStatus(
+    thread: SerializedThread,
+    replyText: string
+  ) {
+    const response = await fetch(`/api/chat/threads/${thread.id}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: replyText }),
+    });
+    if (!response.ok) return;
+    const data = (await response.json().catch(() => ({}))) as {
+      message?: SerializedMessage;
+    };
+    if (data.message) {
+      const saved = data.message;
+      setMessagesByThread((prev) => ({
+        ...prev,
+        [thread.id]: [...(prev[thread.id] ?? []), saved],
+      }));
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === thread.id
+            ? {
+              ...t,
+              lastMessageText: saved.text,
+              lastMessageSenderIsMe: true,
+              lastMessageRead: false,
+              lastMessageTime: saved.time,
+            }
+            : t
+        )
+      );
+    }
+  }
+
   async function handleSaveNote(event: React.FormEvent) {
     event.preventDefault();
     setSavingNote(true);
@@ -1398,6 +1615,30 @@ export function ChatWorkspace({
     }
   }
 
+  function appendCallLog(entry: Omit<CallLogEntry, "id" | "timeLabel">) {
+    const nowLabel = new Date().toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    const nextEntry: CallLogEntry = {
+      ...entry,
+      id: createCallLogId(),
+      timeLabel: `Today, ${nowLabel}`,
+    };
+    setCallLogs((prev) => {
+      const next = [nextEntry, ...prev].slice(0, 30);
+      try {
+        window.localStorage.setItem(
+          `hi_call_logs_${user.id}`,
+          JSON.stringify(next)
+        );
+      } catch {
+        // Ignore storage write errors.
+      }
+      return next;
+    });
+  }
+
   function handleCallClick(type: "audio" | "video", thread = activeThread) {
     if (!thread) return;
     if (thread.isSelf) {
@@ -1406,6 +1647,16 @@ export function ChatWorkspace({
       );
       return;
     }
+    appendCallLog({
+      peerId: thread.peerId,
+      threadId: thread.id,
+      name: thread.name,
+      handle: thread.handle,
+      initials: thread.initials,
+      avatarBg: thread.avatarBg,
+      direction: "outgoing",
+      callType: type,
+    });
     void webrtc.startCall(
       {
         id: thread.peerId,
@@ -1460,7 +1711,17 @@ export function ChatWorkspace({
   }, [activeThread?.id, activeMessages.length, isThreadPeerTyping]);
 
   const appTheme = getAppTheme(appThemeId);
-  const appThemeStyle = getThemeStyleObject(appTheme);
+  const baseThemeStyle = getThemeStyleObject(appTheme);
+  const appThemeStyle = appAccentColor
+    ? ({
+      ...baseThemeStyle,
+      "--chat-accent": appAccentColor,
+      "--chat-accent-hover": appAccentColor,
+      "--chat-accent-soft": appAccentColor,
+      "--chat-pill-bg": appAccentColor,
+      "--chat-bubble-me-bg": appAccentColor,
+    } as React.CSSProperties)
+    : baseThemeStyle;
 
   const activeThemeId = activeThread
     ? themeByThread[activeThread.id] ?? CHAT_THEMES[0].id
@@ -1473,11 +1734,13 @@ export function ChatWorkspace({
       : appTheme.areaGlow;
   const activeChatStyle =
     activeTheme.id !== "default" &&
-    activeTheme.mode &&
-    activeTheme.mode !== appTheme.mode
+      activeTheme.mode &&
+      activeTheme.mode !== appTheme.mode
       ? getThemeStyleObject(
-          getAppTheme(activeTheme.mode === "light" ? "light" : "amber-plum")
+        getAppTheme(
+          activeTheme.mode === "light" ? "hiee-daylight" : "hiee-midnight"
         )
+      )
       : undefined;
   const isActiveMuted = activeThread
     ? mutedThreadIds.has(activeThread.id)
@@ -1556,19 +1819,19 @@ export function ChatWorkspace({
     onToggleLock: () => {
       if (activeThread) toggleLock(activeThread.id);
     },
-    onOpenEditProfile: () => setExternalModal("profile"),
+    onOpenEditProfile: () => setActiveModal("profile"),
+    onOpenProfilePhoto: () => setProfilePhotoOpen(true),
     onMarkAllRead: handleMarkAllRead,
     appThemeId,
     onSelectAppTheme: handleSelectAppTheme,
     profileGlow: appTheme.profileGlow,
-    externalModal,
-    onClearExternalModal: () => setExternalModal(null),
+    onOpenModal: handleOpenMenuModal,
   };
 
   return (
     <div
       style={appThemeStyle}
-      className="flex h-[100dvh] w-full overflow-hidden bg-[var(--chat-bg)] text-[var(--chat-text)] transition-colors duration-200"
+      className="flex h-[100dvh] w-full overflow-hidden bg-[var(--chat-bg)] text-[var(--chat-text)] transition-colors duration-200 md:gap-3 md:p-3 lg:gap-4 lg:p-4"
     >
       {/* WebRTC Audio/Video Call Modal + Incoming Call Banner */}
       <WebRtcCallOverlay
@@ -1580,160 +1843,303 @@ export function ChatWorkspace({
         elapsedSeconds={webrtc.elapsedSeconds}
         localStream={webrtc.localStream}
         remoteStream={webrtc.remoteStream}
-        onAccept={() => void webrtc.acceptCall()}
-        onDecline={webrtc.declineCall}
+        onAccept={() => {
+          if (webrtc.peer) {
+            appendCallLog({
+              peerId: webrtc.peer.id,
+              threadId: webrtc.peer.conversationId,
+              name: webrtc.peer.name,
+              handle: webrtc.peer.handle,
+              initials: webrtc.peer.initials,
+              avatarBg:
+                threads.find((t) => t.peerId === webrtc.peer?.id)?.avatarBg ??
+                "from-[#FBCAC5] to-[#F7B7C2]",
+              direction: "incoming",
+              callType: webrtc.callType,
+            });
+          }
+          void webrtc.acceptCall();
+        }}
+        onDecline={() => {
+          if (webrtc.peer) {
+            appendCallLog({
+              peerId: webrtc.peer.id,
+              threadId: webrtc.peer.conversationId,
+              name: webrtc.peer.name,
+              handle: webrtc.peer.handle,
+              initials: webrtc.peer.initials,
+              avatarBg:
+                threads.find((t) => t.peerId === webrtc.peer?.id)?.avatarBg ??
+                "from-[#FBCAC5] to-[#F7B7C2]",
+              direction: "missed",
+              callType: webrtc.callType,
+            });
+          }
+          webrtc.declineCall();
+        }}
         onEnd={webrtc.endCall}
         onToggleMic={webrtc.toggleMic}
         onToggleCamera={webrtc.toggleCamera}
       />
 
-      {/* 1. Desktop Navigation Rail */}
+      {/* 1. Desktop Plum Navigation Sidebar */}
       <aside
-        className={`hidden w-[72px] shrink-0 flex-col items-center justify-between border-r border-[var(--chat-border)] bg-[var(--chat-rail-bg)] py-5 ${
-          showDesktopSidebar ? "lg:flex" : "lg:hidden"
-        }`}
+        className={`relative z-30 hidden w-[224px] shrink-0 flex-col justify-between rounded-[26px] bg-[var(--chat-rail-bg)] p-4 text-white shadow-[0_14px_34px_rgba(35,34,52,0.14)] xl:w-[240px] ${showDesktopSidebar ? "md:flex" : "md:hidden"
+          }`}
       >
-        <div className="flex flex-col items-center gap-6">
+        {/* Subtle decorative curve clipped inside its own rounded layer */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 overflow-hidden rounded-[26px]"
+        >
+          <div className="absolute -top-8 -right-8 h-32 w-32 rounded-full bg-white/[0.08]" />
+        </div>
+
+        <div className="relative z-10 flex flex-col">
+          {/* Actual Hiee! Logo without background box */}
           <button
             type="button"
             onClick={() => {
               setNavSection("chats");
               setActiveTab("all");
             }}
-            aria-label="H!. Chat Home"
-            className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#8B2B58] to-[#5A1C46] text-base font-black text-[#FCE6CF] shadow-sm ring-1 ring-[var(--chat-border)] transition hover:scale-105"
+            aria-label="Hiee! Chat Home"
+            className="-ml-1 w-fit text-left transition hover:opacity-95"
           >
-            H!
+            <BrandLogo size="2xl" surface="plain" tone="light" />
           </button>
+          <p className="mt-1 px-1 text-xs font-medium text-white/75">
+            Chat beyond limits ✨
+          </p>
 
-          <nav className="flex flex-col items-center gap-2.5">
-            {(
-              [
-                { id: "chats", label: "Chats" },
-                { id: "calls", label: "Calls" },
-                { id: "updates", label: "Updates" },
-                { id: "profile", label: "Profile" },
-              ] as const
-            ).map((item) => {
-              const active = navSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  title={item.label}
-                  onClick={() => {
-                    setNavSection(item.id);
-                    if (item.id === "profile") {
-                      setDesktopProfileMode("self");
-                      setShowDesktopProfile(true);
-                    }
-                  }}
-                  className={`relative flex h-11 w-11 items-center justify-center rounded-2xl transition ${
-                    active
-                      ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)]"
-                      : "text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-                  }`}
+          {/* Primary Navigation Items */}
+          <nav className="mt-6 flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setNavSection("chats");
+                setActiveTab("all");
+              }}
+              className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${navSection === "chats"
+                ? "bg-white/15 text-white shadow-xs"
+                : "text-white/80 hover:bg-white/10 hover:text-white"
+                }`}
+            >
+              <span className="flex items-center gap-3">
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  className="h-4.5 w-4.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 >
-                  {item.id === "chats" && (
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-5 w-5"
-                      fill={active ? "currentColor" : "none"}
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                    </svg>
-                  )}
-                  {item.id === "calls" && (
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-5 w-5"
-                      fill={active ? "currentColor" : "none"}
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
-                    </svg>
-                  )}
-                  {item.id === "updates" && (
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-5 w-5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                    >
-                      <path d="M12 3a9 9 0 0 1 6.36 2.64" />
-                      <path d="M21 12a9 9 0 0 1-2.64 6.36" />
-                      <path d="M12 21a9 9 0 0 1-6.36-2.64" />
-                      <path d="M3 12a9 9 0 0 1 2.64-6.36" />
-                      <circle cx="12" cy="12" r="2.5" fill="currentColor" />
-                    </svg>
-                  )}
-                  {item.id === "profile" && (
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-5 w-5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <circle cx="12" cy="8" r="4" />
-                      <path d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6" />
-                    </svg>
-                  )}
-                  {item.id === "chats" && totalUnread > 0 && !active && (
-                    <span className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[#E5484D]" />
-                  )}
-                </button>
-              );
-            })}
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
+                <span>Chats</span>
+              </span>
+              {totalUnread > 0 && (
+                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#B54E37] px-1.5 text-[11px] font-bold text-white">
+                  {totalUnread}
+                </span>
+              )}
+            </button>
 
             <button
               type="button"
               onClick={() => {
-                setNewChatError(null);
-                setNewChatOpen(true);
+                setNavSection("people");
+                setShowMobileAddContact(false);
+                setShowDesktopProfile(false);
               }}
-              title="New Message"
-              className="mt-1 flex h-11 w-11 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xl font-light text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+              className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${navSection === "people"
+                ? "bg-[var(--chat-accent)] text-white shadow-xs"
+                : "text-white/80 hover:bg-white/10 hover:text-white"
+                }`}
             >
-              +
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-4.5 w-4.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+              <span>People</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setNavSection("calls");
+                setShowMobileCallsDetail(false);
+                setShowDesktopProfile(false);
+              }}
+              className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${navSection === "calls"
+                ? "bg-[var(--chat-accent)] text-white shadow-xs"
+                : "text-white/80 hover:bg-white/10 hover:text-white"
+                }`}
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-4.5 w-4.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
+              </svg>
+              <span>Calls</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setNavSection("updates");
+                setShowMobileStatusViewer(false);
+                setShowDesktopProfile(false);
+              }}
+              className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${navSection === "updates"
+                ? "bg-[var(--chat-accent)] text-white shadow-xs"
+                : "text-white/80 hover:bg-white/10 hover:text-white"
+                }`}
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-4.5 w-4.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+              </svg>
+              <span>Status</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setNavSection("settings");
+                setShowMobileSettingsDetail(false);
+                setShowDesktopProfile(false);
+              }}
+              className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition ${navSection === "settings" || navSection === "theme"
+                ? "bg-[var(--chat-accent)] text-white shadow-xs"
+                : "text-white/80 hover:bg-white/10 hover:text-white"
+                }`}
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-4.5 w-4.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <line x1="4" y1="21" x2="4" y2="14" />
+                <line x1="4" y1="10" x2="4" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="12" />
+                <line x1="12" y1="8" x2="12" y2="3" />
+                <line x1="20" y1="21" x2="20" y2="16" />
+                <line x1="20" y1="12" x2="20" y2="3" />
+                <line x1="1" y1="14" x2="7" y2="14" />
+                <line x1="9" y1="8" x2="15" y2="8" />
+                <line x1="17" y1="16" x2="23" y2="16" />
+              </svg>
+              <span>Settings</span>
             </button>
           </nav>
         </div>
 
-        <div className="flex flex-col items-center gap-3">
-          <span
-            title={
-              socketConnected
-                ? "Supabase Realtime Connected"
-                : "Reconnecting Realtime..."
-            }
-            className={`h-2.5 w-2.5 rounded-full ${
-              socketConnected ? "bg-emerald-400" : "bg-amber-300"
-            }`}
-          />
-          <button
-            type="button"
-            onClick={() => setExternalModal("profile")}
-            title="Profile Settings"
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-[#8B2B58] to-[#5A1C46] text-xs font-bold text-white ring-2 ring-[var(--chat-accent-soft)] transition hover:scale-105"
-          >
-            {user.name.slice(0, 2).toUpperCase()}
-          </button>
+        {/* Bottom Theme Card + User Profile Row */}
+        <div className="relative z-10 flex flex-col gap-3">
+          <div className="rounded-[22px] bg-[var(--chat-promo-bg,#376355)] p-4 text-white shadow-sm">
+            <p className="text-sm font-bold tracking-tight">Chat Themes</p>
+            <p className="mt-1 text-xs leading-snug text-white/80">
+              More styles for better chats.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setNavSection("theme");
+                setShowDesktopProfile(false);
+              }}
+              className="mt-3 inline-flex w-fit rounded-full bg-[var(--chat-promo-btn-bg,#A35131)] px-6 py-2 text-xs font-semibold text-white transition hover:bg-[var(--chat-promo-btn-hover,#8E4427)]"
+            >
+              Customize
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-2xl px-1.5 py-1 transition hover:bg-white/10">
+            <button
+              type="button"
+              onClick={() => {
+                setDesktopProfileMode("self");
+                setShowDesktopProfile(true);
+              }}
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+            >
+              <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#DCD9F8] text-xs font-bold text-[#2B267D]">
+                {user.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.name}
+                    className="h-full w-full rounded-full object-cover"
+                  />
+                ) : (
+                  user.name.slice(0, 2).toUpperCase()
+                )}
+                <span
+                  title={
+                    socketConnected
+                      ? "Realtime Connected"
+                      : "Reconnecting..."
+                  }
+                  className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[var(--chat-rail-bg)] ${socketConnected ? "bg-[#5EC48B]" : "bg-amber-300"
+                    }`}
+                />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-white">
+                  {user.name}
+                </p>
+                <p className="truncate text-[11px] text-white/75">
+                  {socketConnected ? "Online" : "Connecting..."}
+                </p>
+              </div>
+            </button>
+
+            <ChatTopMenu
+              user={user}
+              onUserUpdated={setUser}
+              soundEnabled={soundEnabled}
+              onToggleSound={() => setSoundEnabled((prev) => !prev)}
+              onMarkAllRead={handleMarkAllRead}
+              appThemeId={appThemeId}
+              onSelectAppTheme={handleSelectAppTheme}
+              onOpenModal={handleOpenMenuModal}
+              menuDirection="up"
+              triggerClassName="h-8 w-8 text-white/80 hover:bg-white/15 hover:text-white"
+            />
+          </div>
         </div>
       </aside>
 
@@ -1750,1367 +2156,1443 @@ export function ChatWorkspace({
         </section>
       )}
 
-      {/* 2. Conversation List Sidebar (Screen 2 on BOTH Desktop & Mobile) */}
-      <section
-        className={`relative flex h-full w-full shrink-0 flex-col border-r border-[var(--chat-border)] bg-[var(--chat-bg)] md:w-[340px] xl:w-[360px] ${
-          mobileShowChat || showMobileProfileScreen
-            ? showDesktopSidebar
-              ? "hidden md:flex"
-              : "hidden"
-            : showDesktopSidebar
-              ? "flex"
-              : "flex md:hidden"
-        }`}
-      >
-        {/* Warm ambient radial glow */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background: appTheme.sidebarGlow,
-          }}
+      {/* 2 & 3. People Page, Settings Page, OR Conversation List + Active Chat */}
+      {navSection === "people" && !showMobileProfileScreen ? (
+        <ChatPeoplePanel
+          currentUserId={user.id}
+          onlineUserIds={onlineUserIds}
+          appMode={appTheme.mode}
+          savedContacts={savedContacts}
+          onSaveContact={handleSaveContact}
+          showMobileAddContact={showMobileAddContact}
+          onSetShowMobileAddContact={setShowMobileAddContact}
+          onStartChat={startChatWith}
         />
-
-        {/* Top Header (same Screen 2 layout on mobile & desktop) */}
-        <div className="relative z-20 flex items-center justify-between px-4 pt-5 pb-3">
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-[var(--chat-text)]">
-              {navSection === "calls"
-                ? "Calls"
-                : navSection === "updates"
-                  ? "Updates"
-                  : "Chats"}
-            </h1>
-            <span
-              title={socketConnected ? "Live" : "Syncing"}
-              className={`h-2 w-2 rounded-full ${
-                socketConnected ? "bg-emerald-400" : "bg-amber-300"
+      ) : navSection === "settings" && !showMobileProfileScreen ? (
+        <ChatSettingsPanel
+          user={user}
+          onUserUpdated={setUser}
+          onOpenProfilePhoto={() => setProfilePhotoOpen(true)}
+          statusNote={myNote}
+          onStatusNoteUpdated={setMyNote}
+          appThemeId={appThemeId}
+          appMode={appTheme.mode}
+          onSelectAppTheme={handleSelectAppTheme}
+          onOpenThemes={() => setNavSection("theme")}
+          soundEnabled={soundEnabled}
+          onToggleSound={() => setSoundEnabled((prev) => !prev)}
+          readReceiptsEnabled={readReceiptsEnabled}
+          onToggleReadReceipts={() => setReadReceiptsEnabled((prev) => !prev)}
+          showOnlineStatus={showOnlineStatus}
+          onToggleShowOnlineStatus={() => setShowOnlineStatus((prev) => !prev)}
+          enterKeySends={enterKeySends}
+          onToggleEnterKeySends={() => setEnterKeySends((prev) => !prev)}
+          chatTextSize={chatTextSize}
+          onChangeChatTextSize={setChatTextSize}
+          bubbleStyle={bubbleStyle}
+          onChangeBubbleStyle={setBubbleStyle}
+          threads={threads}
+          mutedThreadIds={mutedThreadIds}
+          onUnmuteThread={(id) =>
+            setMutedThreadIds((prev) => {
+              const next = new Set(prev);
+              next.delete(id);
+              return next;
+            })
+          }
+          blockedThreadIds={blockedThreadIds}
+          onUnblockThread={(id) =>
+            setBlockedThreadIds((prev) => {
+              const next = new Set(prev);
+              next.delete(id);
+              return next;
+            })
+          }
+          showMobileDetail={showMobileSettingsDetail}
+          onSetShowMobileDetail={setShowMobileSettingsDetail}
+        />
+      ) : navSection === "theme" && !showMobileProfileScreen ? (
+        <ChatThemePanel
+          appliedThemeId={appThemeId}
+          appliedAccentColor={appAccentColor}
+          appliedTextSize={chatTextSize}
+          onBackToSettings={() => {
+            setNavSection("settings");
+            setShowMobileSettingsDetail(false);
+          }}
+          onApplyTheme={handleApplyCustomTheme}
+        />
+      ) : navSection === "calls" && !showMobileProfileScreen ? (
+        <ChatCallsPanel
+          currentUserId={user.id}
+          threads={threads}
+          onlineUserIds={onlineUserIds}
+          callLogs={callLogs}
+          onStartCall={(thread, type) => handleCallClick(type, thread)}
+          showMobileDetail={showMobileCallsDetail}
+          onSetShowMobileDetail={setShowMobileCallsDetail}
+        />
+      ) : navSection === "updates" && !showMobileProfileScreen ? (
+        <ChatStatusPanel
+          user={user}
+          myNote={myNote}
+          threads={threads}
+          onEditMyStatus={() => {
+            setNoteDraft(myNote);
+            setEditingNote(true);
+          }}
+          onUpdateMyStatusQuick={handleUpdateStatusQuick}
+          onReplyToStatus={handleReplyToStatus}
+          onOpenChatThread={(threadId) => {
+            setNavSection("chats");
+            selectThread(threadId);
+          }}
+          showMobileViewer={showMobileStatusViewer}
+          onSetShowMobileViewer={setShowMobileStatusViewer}
+        />
+      ) : (
+        <>
+          {/* 2. Conversation List Card */}
+          <section
+            className={`relative flex h-full w-full shrink-0 flex-col overflow-hidden bg-[var(--chat-panel-bg,var(--chat-bg))] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:w-[310px] md:rounded-[26px] xl:w-[345px] ${mobileShowChat || showMobileProfileScreen
+              ? showDesktopSidebar
+                ? "hidden md:flex"
+                : "hidden"
+              : showDesktopSidebar
+                ? "flex"
+                : "flex md:hidden"
               }`}
-            />
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSearchOpen((prev) => !prev)}
-              aria-label="Search chats"
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text)] backdrop-blur-md transition hover:bg-[var(--chat-surface-hover)]"
-            >
-              <svg
+          >
+            {/* Ambient glow for dark themes */}
+            {appTheme.sidebarGlow !== "none" && (
+              <div
                 aria-hidden="true"
-                viewBox="0 0 24 24"
-                className="h-5 w-5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-            </button>
+                className="pointer-events-none absolute inset-0"
+                style={{ background: appTheme.sidebarGlow }}
+              />
+            )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setNoteDraft(myNote);
-                setEditingNote(true);
-              }}
-              aria-label="Update status note"
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text)] backdrop-blur-md transition hover:bg-[var(--chat-surface-hover)]"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                className="h-5 w-5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                <circle cx="12" cy="13" r="4" />
-              </svg>
-            </button>
+            {/* Mobile Brand Header (shows actual Hiee! logo larger, no background) */}
+            <div className="relative z-20 flex items-center justify-between px-4 pt-3 pb-1 md:hidden">
+              <BrandLogo size="2xl" surface="plain" className="-ml-3" />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    searchInputRef.current?.focus();
+                    searchInputRef.current?.scrollIntoView({
+                      block: "nearest",
+                      behavior: "smooth",
+                    });
+                  }}
+                  aria-label="Search chats"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+                >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    className="h-5 w-5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="11" cy="11" r="8" />
+                    <path d="m21 21-4.3-4.3" />
+                  </svg>
+                </button>
+                <ChatTopMenu
+                  user={user}
+                  onUserUpdated={setUser}
+                  soundEnabled={soundEnabled}
+                  onToggleSound={() => setSoundEnabled((prev) => !prev)}
+                  onMarkAllRead={handleMarkAllRead}
+                  appThemeId={appThemeId}
+                  onSelectAppTheme={handleSelectAppTheme}
+                  onOpenModal={handleOpenMenuModal}
+                />
+              </div>
+            </div>
 
-            <ChatTopMenu
-              user={user}
-              onUserUpdated={setUser}
-              soundEnabled={soundEnabled}
-              onToggleSound={() => setSoundEnabled((prev) => !prev)}
-              onMarkAllRead={handleMarkAllRead}
-              appThemeId={appThemeId}
-              onSelectAppTheme={handleSelectAppTheme}
-              externalModal={externalModal}
-              onClearExternalModal={() => setExternalModal(null)}
-            />
-
-            <button
-              type="button"
-              onClick={() => setShowDesktopSidebar(false)}
-              aria-label="Close sidebar for fullscreen chat"
-              title="Close sidebar (Fullscreen chat)"
-              className="hidden h-10 w-10 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text-muted)] backdrop-blur-md transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)] md:flex"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                className="h-4 w-4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-            </button>
-          </div>
-        </div>
-
-        {/* Expandable Search Bar */}
-        {searchOpen && (
-          <div className="relative z-10 px-4 pb-2">
-            <div className="relative">
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[var(--chat-text-faint)]"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
+            {/* Always-Visible Full-Width Search Pill */}
+            <div className="relative z-10 px-4 pt-2 pb-3 md:pt-4">
               <input
+                ref={searchInputRef}
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search chats or @username"
-                className="w-full rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] py-2 pr-4 pl-10 text-sm text-[var(--chat-text)] outline-none backdrop-blur-md transition placeholder:text-[var(--chat-text-faint)] focus:border-[var(--chat-accent-soft)]"
+                placeholder="Search chats..."
+                className="w-full rounded-full bg-[var(--chat-input-bg)] px-5 py-3 text-sm text-[var(--chat-text)] outline-none transition placeholder:text-[var(--chat-text-faint)] focus:ring-2 focus:ring-[var(--chat-accent)]/25"
               />
             </div>
-          </div>
-        )}
 
-        {/* Vertical Story Cards Row (Same on Desktop & Mobile!) */}
-        {navSection !== "calls" && (
-          <div className="relative z-10 flex gap-3 overflow-x-auto px-4 pt-1 pb-3">
-            <button
-              type="button"
-              onClick={() => {
-                setNoteDraft(myNote);
-                setEditingNote(true);
-              }}
-              className="flex shrink-0 flex-col items-center gap-1.5"
-            >
-              <div className="flex h-[74px] w-[58px] items-center justify-center rounded-2xl border border-dashed border-[var(--chat-border)] bg-[var(--chat-surface)] text-lg font-medium text-[var(--chat-text-muted)] backdrop-blur-xs transition hover:border-[var(--chat-accent-soft)]">
-                +
-              </div>
-              <span className="text-[11px] font-medium text-[var(--chat-text-muted)]">
-                You
-              </span>
-            </button>
-
-            <div className="my-2 w-px shrink-0 bg-[var(--chat-border)]" />
-
-            {threads.map((t, idx) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => selectThread(t.id)}
-                className="flex shrink-0 flex-col items-center gap-1.5"
-              >
-                <div
-                  className={`relative flex h-[74px] w-[58px] flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br ${t.avatarBg} p-1.5 shadow-md ring-1 ring-[var(--chat-border)] transition hover:scale-[1.03]`}
-                >
-                  <span className="ml-auto flex h-4 min-w-4 items-center justify-center rounded-full bg-black/45 px-1 text-[9px] font-bold text-white">
-                    {t.unreadCount > 0 ? t.unreadCount : idx + 1}
-                  </span>
-                  <span className="text-left text-xs font-extrabold text-white/95">
-                    {t.initials}
-                  </span>
-                </div>
-                <span className="max-w-[58px] truncate text-[11px] font-medium text-[var(--chat-text-muted)]">
-                  {t.isSelf ? "Saved" : t.name.split(" ")[0]}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Filter Pill Chips (Same on Desktop & Mobile!) */}
-        {navSection !== "calls" && navSection !== "updates" && (
-          <div className="relative z-10 flex gap-2 overflow-x-auto px-4 pt-1 pb-2.5">
-            {(
-              [
-                { id: "all", label: "All" },
-                { id: "favorites", label: "Favorites" },
-                {
-                  id: "unread",
-                  label: totalUnread > 0 ? `Unread (${totalUnread})` : "Unread",
-                },
-                { id: "people", label: "Direct" },
-              ] as const
-            ).map((chip) => {
-              const active = activeTab === chip.id;
-              return (
+            {/* Section Header when viewing Calls / Updates */}
+            {(navSection === "calls" || navSection === "updates") && (
+              <div className="relative z-10 flex items-center justify-between px-4 pb-2">
+                <h2 className="text-base font-bold text-[var(--chat-text)]">
+                  {navSection === "calls" ? "Voice & Video Calls" : "Status & Notes"}
+                </h2>
                 <button
-                  key={chip.id}
                   type="button"
-                  onClick={() => setActiveTab(chip.id)}
-                  className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-                    active
-                      ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)]"
-                      : "border border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text-muted)] backdrop-blur-xs hover:bg-[var(--chat-surface-hover)]"
-                  }`}
+                  onClick={() => {
+                    setNoteDraft(myNote);
+                    setEditingNote(true);
+                  }}
+                  className="text-xs font-semibold text-[var(--chat-accent)] hover:underline"
                 >
-                  {chip.label}
+                  {navSection === "updates" ? "Edit note" : ""}
                 </button>
-              );
-            })}
-          </div>
-        )}
+              </div>
+            )}
 
-        {/* Scrollable List Body (Chats / Updates / Calls) */}
-        <div className="relative z-10 flex-1 overflow-y-auto px-2 pb-24 md:pb-4">
-          {navSection === "updates" ? (
-            <div className="space-y-4 p-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setNoteDraft(myNote);
-                  setEditingNote(true);
-                }}
-                className="flex w-full items-center gap-3 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] p-3 text-left backdrop-blur-md"
-              >
-                <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#8B2B58] to-[#5A1C46] text-sm font-bold text-white">
-                  {user.name.slice(0, 2).toUpperCase()}
-                  <span className="absolute -right-0.5 -bottom-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-[var(--chat-bg)] bg-[#E9A87B] text-xs font-bold text-[#1A1618]">
-                    +
-                  </span>
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold text-[var(--chat-text)]">
-                    My Status
-                  </p>
-                  <p className="truncate text-xs text-[var(--chat-accent-soft)]">
-                    {myNote}
-                  </p>
-                </div>
-              </button>
+            {/* Filter Pill Chips (3 clean pills matching mockup) */}
+            {navSection !== "calls" && navSection !== "updates" && (
+              <div className="relative z-10 flex items-center gap-2.5 px-4 pt-0.5 pb-4">
+                {(
+                  [
+                    { id: "all", label: `All ${threads.length}` },
+                    { id: "people", label: `Direct ${directThreads.length}` },
+                    {
+                      id: "unread",
+                      label: totalUnread > 0 ? `Unread ${totalUnread}` : "Unread 0",
+                    },
+                  ] as const
+                ).map((chip) => {
+                  const active = activeTab === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setActiveTab(chip.id)}
+                      className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition ${active
+                        ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)] shadow-xs"
+                        : "bg-[var(--chat-surface)] text-[var(--chat-text)] hover:bg-[var(--chat-surface-hover)]"
+                        }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
-              <div className="space-y-2">
-                {directThreads.map((t) => (
+            {/* Scrollable List Body (Chats / Updates / Calls) */}
+            <div className="relative z-10 flex-1 space-y-1.5 overflow-y-auto px-3.5 pb-24 md:pb-20">
+              {navSection === "updates" ? (
+                <div className="space-y-4 p-3">
                   <button
-                    key={t.id}
                     type="button"
                     onClick={() => {
-                      setNavSection("chats");
-                      selectThread(t.id);
+                      setNoteDraft(myNote);
+                      setEditingNote(true);
                     }}
-                    className="flex w-full items-center gap-3 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] p-2.5 text-left transition hover:bg-[var(--chat-surface-hover)]"
+                    className="flex w-full items-center gap-3 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] p-3 text-left backdrop-blur-md"
                   >
-                    <div
-                      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-sm font-bold text-white ring-2 ring-[var(--chat-accent-soft)]`}
-                    >
-                      {t.initials}
+                    <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#8B2B58] to-[#5A1C46] text-sm font-bold text-white">
+                      {user.name.slice(0, 2).toUpperCase()}
+                      <span className="absolute -right-0.5 -bottom-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-[var(--chat-bg)] bg-[#E9A87B] text-xs font-bold text-[#1A1618]">
+                        +
+                      </span>
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-bold text-[var(--chat-text)]">
-                        {t.name}
+                      <p className="text-sm font-bold text-[var(--chat-text)]">
+                        My Status
                       </p>
-                      <p className="truncate text-xs text-[var(--chat-text-muted)]">
-                        {t.noteText || t.handle}
+                      <p className="truncate text-xs text-[var(--chat-accent-soft)]">
+                        {myNote}
                       </p>
                     </div>
                   </button>
-                ))}
-              </div>
-            </div>
-          ) : navSection === "calls" ? (
-            <div className="space-y-2.5 p-3">
-              <p className="px-1 text-xs font-semibold uppercase tracking-wider text-[var(--chat-text-faint)]">
-                WebRTC Voice & Video Calls
-              </p>
-              {directThreads.length === 0 ? (
-                <div className="py-12 text-center text-xs text-[var(--chat-text-muted)]">
-                  <p>No contacts yet to call.</p>
+
+                  <div className="space-y-2">
+                    {directThreads.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => {
+                          setNavSection("chats");
+                          selectThread(t.id);
+                        }}
+                        className="flex w-full items-center gap-3 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] p-2.5 text-left transition hover:bg-[var(--chat-surface-hover)]"
+                      >
+                        <div
+                          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-sm font-bold text-[#232234] ring-2 ring-[var(--chat-accent-soft)]`}
+                        >
+                          {t.initials}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold text-[var(--chat-text)]">
+                            {t.name}
+                          </p>
+                          <p className="truncate text-xs text-[var(--chat-text-muted)]">
+                            {t.noteText || t.handle}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : navSection === "calls" ? (
+                <div className="space-y-2.5 p-3">
+                  <p className="px-1 text-xs font-semibold uppercase tracking-wider text-[var(--chat-text-faint)]">
+                    WebRTC Voice & Video Calls
+                  </p>
+                  {directThreads.length === 0 ? (
+                    <div className="py-12 text-center text-xs text-[var(--chat-text-muted)]">
+                      <p>No contacts yet to call.</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewChatError(null);
+                          setNewChatOpen(true);
+                        }}
+                        className="mt-3 rounded-full bg-[var(--chat-accent)] px-4 py-2 font-semibold text-white"
+                      >
+                        Find a user
+                      </button>
+                    </div>
+                  ) : (
+                    directThreads.map((t) => {
+                      const peerOnline = onlineUserIds.has(t.peerId);
+                      return (
+                        <div
+                          key={t.id}
+                          className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] p-3 backdrop-blur-md"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <div
+                              className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-xs font-bold text-[#232234]`}
+                            >
+                              {t.initials}
+                              {peerOnline && (
+                                <span className="absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[var(--chat-bg)] bg-emerald-400" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-bold text-[var(--chat-text)]">
+                                {t.name}
+                              </p>
+                              <p className="truncate text-xs text-[var(--chat-accent-soft)]">
+                                {peerOnline ? "Online now" : "Offline"}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleCallClick("audio", t)}
+                              aria-label={`Audio call ${t.name}`}
+                              className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--chat-surface-strong)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+                            >
+                              <svg
+                                aria-hidden="true"
+                                viewBox="0 0 24 24"
+                                className="h-4 w-4"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.1"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
+                              </svg>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCallClick("video", t)}
+                              aria-label={`Video call ${t.name}`}
+                              className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white transition hover:bg-[var(--chat-accent-hover)]"
+                            >
+                              <svg
+                                aria-hidden="true"
+                                viewBox="0 0 24 24"
+                                className="h-4 w-4"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.1"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <polygon points="23 7 16 12 23 17 23 7" />
+                                <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+                              </svg>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              ) : filteredThreads.length === 0 ? (
+                <div className="px-4 py-12 text-center text-sm text-[var(--chat-text-muted)]">
+                  <p>No conversations here yet.</p>
                   <button
                     type="button"
                     onClick={() => {
                       setNewChatError(null);
                       setNewChatOpen(true);
                     }}
-                    className="mt-3 rounded-full bg-[var(--chat-accent)] px-4 py-2 font-semibold text-white"
+                    className="mt-3 rounded-full bg-[var(--chat-accent)] px-4 py-1.5 text-xs font-semibold text-white"
                   >
-                    Find a user
+                    Start a new chat
                   </button>
                 </div>
               ) : (
-                directThreads.map((t) => {
-                  const peerOnline = onlineUserIds.has(t.peerId);
+                filteredThreads.map((thread) => {
+                  const isSelected = activeThread?.id === thread.id;
+                  const peerOnline =
+                    !thread.isSelf && onlineUserIds.has(thread.peerId);
+                  const peerTyping = Boolean(typingByThread[thread.id]);
+
                   return (
-                    <div
-                      key={t.id}
-                      className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] p-3 backdrop-blur-md"
+                    <button
+                      key={thread.id}
+                      type="button"
+                      onClick={() => selectThread(thread.id)}
+                      className={`flex w-full items-center gap-3.5 rounded-[20px] px-3.5 py-3 text-left transition ${isSelected
+                        ? "bg-[var(--chat-surface-strong)]"
+                        : "hover:bg-[var(--chat-surface)]"
+                        }`}
                     >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div
-                          className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-xs font-bold text-white`}
-                        >
-                          {t.initials}
-                          {peerOnline && (
-                            <span className="absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[var(--chat-bg)] bg-emerald-400" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-bold text-[var(--chat-text)]">
-                            {t.name}
-                          </p>
-                          <p className="truncate text-xs text-[var(--chat-accent-soft)]">
-                            {peerOnline ? "Online now" : "Offline"}
-                          </p>
-                        </div>
+                      <div
+                        className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${thread.avatarBg} text-sm font-bold text-[#232234] ${isSelected ? "ring-[2.5px] ring-[var(--chat-panel-bg,#FFFFFF)]" : ""
+                          }`}
+                      >
+                        {thread.initials}
+                        {peerOnline && (
+                          <span className="absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[var(--chat-panel-bg,#FFFFFF)] bg-[#36C575]" />
+                        )}
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleCallClick("audio", t)}
-                          aria-label={`Audio call ${t.name}`}
-                          className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--chat-surface-strong)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
-                        >
-                          <svg
-                            aria-hidden="true"
-                            viewBox="0 0 24 24"
-                            className="h-4 w-4"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.1"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-bold text-[var(--chat-text)]">
+                            {thread.name}
+                          </span>
+                          <span className="shrink-0 text-[11px] text-[var(--chat-text-faint)]">
+                            {thread.lastMessageTime}
+                          </span>
+                        </div>
+
+                        <div className="mt-0.5 flex items-center justify-between gap-2">
+                          <p
+                            className={`flex min-w-0 items-center gap-1 truncate text-xs ${peerTyping
+                              ? "font-semibold text-[var(--chat-accent-soft)]"
+                              : thread.unreadCount > 0
+                                ? "font-semibold text-[var(--chat-text)]"
+                                : "text-[var(--chat-text-muted)]"
+                              }`}
                           >
-                            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
-                          </svg>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleCallClick("video", t)}
-                          aria-label={`Video call ${t.name}`}
-                          className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white transition hover:bg-[var(--chat-accent-hover)]"
-                        >
-                          <svg
-                            aria-hidden="true"
-                            viewBox="0 0 24 24"
-                            className="h-4 w-4"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.1"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          >
-                            <polygon points="23 7 16 12 23 17 23 7" />
-                            <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-                          </svg>
-                        </button>
+                            {!peerTyping &&
+                              thread.lastMessageSenderIsMe &&
+                              !thread.isSelf && (
+                                <span
+                                  className={`shrink-0 font-bold ${thread.lastMessageRead
+                                    ? "text-[var(--chat-accent-soft)]"
+                                    : "text-[var(--chat-text-faint)]"
+                                    }`}
+                                >
+                                  {thread.lastMessageRead ? "✓✓" : "✓"}
+                                </span>
+                              )}
+                            <span className="truncate">
+                              {peerTyping ? "typing..." : thread.lastMessageText}
+                            </span>
+                          </p>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {thread.pinnedText && (
+                              <svg
+                                aria-hidden="true"
+                                viewBox="0 0 24 24"
+                                className="h-3.5 w-3.5 text-[var(--chat-text-faint)]"
+                                fill="currentColor"
+                              >
+                                <path d="M16 3H8v2l2 2v5l-2 2v2h3v5l1 1 1-1v-5h3v-2l-2-2V7l2-2V3z" />
+                              </svg>
+                            )}
+                            {thread.unreadCount > 0 && (
+                              <span className="flex h-5 min-w-[24px] items-center justify-center rounded-full bg-[var(--chat-accent)] px-2 text-[11px] font-bold text-white">
+                                {thread.unreadCount}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    </div>
+                    </button>
                   );
                 })
               )}
             </div>
-          ) : filteredThreads.length === 0 ? (
-            <div className="px-4 py-12 text-center text-sm text-[var(--chat-text-muted)]">
-              <p>No conversations here yet.</p>
+
+            {/* Desktop Floating "Hiee" AI Button inside Chats Page */}
+            {!hieeAiOpen && (
               <button
                 type="button"
-                onClick={() => {
-                  setNewChatError(null);
-                  setNewChatOpen(true);
-                }}
-                className="mt-3 rounded-full bg-[var(--chat-accent)] px-4 py-1.5 text-xs font-semibold text-white"
+                onClick={() => setHieeAiOpen(true)}
+                aria-label="Chat with Hiee AI"
+                title="Hiee AI"
+                className="group absolute right-4 bottom-4 z-20 hidden h-13 w-13 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-dock-bg)] shadow-[0_14px_30px_rgba(35,34,52,0.22)] ring-1 ring-[var(--chat-accent)]/20 backdrop-blur-xl transition hover:scale-105 active:scale-95 md:flex"
               >
-                Start a new chat
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-1 rounded-full bg-[var(--chat-surface-strong)]/45"
+                />
+                <HieeAiIcon className="relative h-8 w-8 transition-transform duration-300 group-hover:scale-105" />
               </button>
-            </div>
-          ) : (
-            filteredThreads.map((thread) => {
-              const isSelected = activeThread?.id === thread.id;
-              const peerOnline =
-                !thread.isSelf && onlineUserIds.has(thread.peerId);
-              const peerTyping = Boolean(typingByThread[thread.id]);
+            )}
 
-              return (
-                <button
-                  key={thread.id}
-                  type="button"
-                  onClick={() => selectThread(thread.id)}
-                  className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition ${
-                    isSelected
-                      ? "bg-[var(--chat-surface-strong)]"
-                      : "hover:bg-[var(--chat-surface)]"
-                  }`}
+            {/* Mobile Floating Pill Dock (removed from inside Conversation List so it also works on People page) */}
+          </section>
+
+          {/* 3. Active Chat Area Card */}
+          <section
+            style={activeChatStyle}
+            className={`relative flex h-full flex-1 flex-col overflow-hidden bg-[var(--chat-panel-bg,var(--chat-bg))] text-[var(--chat-text)] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:rounded-[26px] ${mobileShowChat && !showMobileProfileScreen ? "flex" : "hidden md:flex"
+              }`}
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background: resolvedChatBackground,
+              }}
+            />
+
+            {/* Serene Minimalist Skyline & Sun Backdrop (adapts to every Hiee! theme) */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-0 overflow-hidden"
+            >
+              <svg
+                viewBox="0 0 900 220"
+                preserveAspectRatio="none"
+                className="h-44 w-full sm:h-52"
+              >
+                <circle
+                  cx="655"
+                  cy="94"
+                  r="28"
+                  fill="var(--chat-sun-color, #F3DB91)"
+                  fillOpacity={appTheme.mode === "dark" ? "0.35" : "0.68"}
+                />
+                <g
+                  fill="var(--chat-skyline-color, #9CB5B0)"
+                  fillOpacity={appTheme.mode === "dark" ? "0.28" : "0.44"}
                 >
-                  <div
-                    className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${thread.avatarBg} text-sm font-bold text-white`}
-                  >
-                    {thread.initials}
-                    {peerOnline && (
-                      <span className="absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[var(--chat-bg)] bg-emerald-400" />
-                    )}
-                  </div>
+                  <rect x="64" y="132" width="22" height="88" rx="2" />
+                  <rect x="94" y="148" width="14" height="72" rx="2" />
+                  <rect x="136" y="102" width="28" height="118" rx="2" />
+                  <rect x="256" y="138" width="22" height="82" rx="2" />
+                  <rect x="358" y="116" width="18" height="104" rx="2" />
+                  <rect x="444" y="74" width="32" height="146" rx="2" />
+                  <rect x="526" y="128" width="22" height="92" rx="2" />
+                  <rect x="568" y="110" width="16" height="110" rx="2" />
+                  <rect x="698" y="102" width="30" height="118" rx="2" />
+                  <rect x="756" y="126" width="18" height="94" rx="2" />
+                  <rect x="814" y="112" width="24" height="108" rx="2" />
+                </g>
+                {/* Soft layered wave + deep base behind composer */}
+                <path
+                  d="M0 176 C140 132, 280 138, 430 168 C580 196, 740 138, 900 162 L900 220 L0 220 Z"
+                  fill="var(--chat-wave-color, #452F56)"
+                  fillOpacity={appTheme.mode === "dark" ? "0.28" : "0.14"}
+                />
+                <path
+                  d="M0 186 C180 164, 340 202, 520 180 C700 158, 810 180, 900 172 L900 220 L0 220 Z"
+                  fill="var(--chat-wave-color, #452F56)"
+                  fillOpacity="0.88"
+                />
+              </svg>
+            </div>
 
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-bold text-[var(--chat-text)]">
-                        {thread.name}
-                      </span>
-                      <span className="shrink-0 text-[11px] text-[var(--chat-text-faint)]">
-                        {thread.lastMessageTime}
-                      </span>
-                    </div>
-
-                    <div className="mt-0.5 flex items-center justify-between gap-2">
-                      <p
-                        className={`flex min-w-0 items-center gap-1 truncate text-xs ${
-                          peerTyping
-                            ? "font-semibold text-[var(--chat-accent-soft)]"
-                            : thread.unreadCount > 0
-                              ? "font-semibold text-[var(--chat-text)]"
-                              : "text-[var(--chat-text-muted)]"
-                        }`}
+            {activeThread ? (
+              <>
+                {/* Top Frosted Chat Header */}
+                <header className="relative z-20 flex h-[76px] shrink-0 items-center justify-between border-b border-[var(--chat-border)]/70 bg-[var(--chat-header-bg)] px-3.5 text-[var(--chat-text)] backdrop-blur-md sm:px-6">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {!showDesktopSidebar && (
+                      <button
+                        type="button"
+                        onClick={() => setShowDesktopSidebar(true)}
+                        aria-label="Open chats sidebar"
+                        title="Show Chats sidebar"
+                        className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--chat-header-btn-bg,var(--chat-surface))] text-[var(--chat-text)] shadow-[0_2px_8px_rgba(35,34,52,0.06)] transition hover:opacity-85 md:flex"
                       >
-                        {!peerTyping &&
-                          thread.lastMessageSenderIsMe &&
-                          !thread.isSelf && (
-                            <span
-                              className={`shrink-0 font-bold ${
-                                thread.lastMessageRead
-                                  ? "text-[var(--chat-accent-soft)]"
-                                  : "text-[var(--chat-text-faint)]"
-                              }`}
-                            >
-                              {thread.lastMessageRead ? "✓✓" : "✓"}
-                            </span>
-                          )}
-                        <span className="truncate">
-                          {peerTyping ? "typing..." : thread.lastMessageText}
-                        </span>
-                      </p>
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 24 24"
+                          className="h-4 w-4"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <rect x="3" y="3" width="18" height="18" rx="2" />
+                          <line x1="9" y1="3" x2="9" y2="21" />
+                        </svg>
+                      </button>
+                    )}
 
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {thread.pinnedText && (
-                          <svg
-                            aria-hidden="true"
-                            viewBox="0 0 24 24"
-                            className="h-3.5 w-3.5 text-[var(--chat-text-faint)]"
-                            fill="currentColor"
-                          >
-                            <path d="M16 3H8v2l2 2v5l-2 2v2h3v5l1 1 1-1v-5h3v-2l-2-2V7l2-2V3z" />
-                          </svg>
-                        )}
-                        {thread.unreadCount > 0 && (
-                          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#E5484D] px-1.5 text-[10px] font-bold text-white">
-                            {thread.unreadCount}
-                          </span>
+                    <button
+                      type="button"
+                      onClick={() => setMobileShowChat(false)}
+                      aria-label="Back to conversations"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] md:hidden"
+                    >
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        className="h-5 w-5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M15 18l-6-6 6-6" />
+                      </svg>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileProfileTarget("contact");
+                        setDesktopProfileMode("contact");
+                        setShowDesktopProfile(true);
+                      }}
+                      className="flex min-w-0 items-center gap-3 text-left"
+                    >
+                      <div
+                        className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${activeThread.avatarBg} text-sm font-bold text-[#232234] ring-[3px] ring-[var(--chat-header-btn-bg,#FFFFFF)]`}
+                      >
+                        {activeThread.initials}
+                        {isThreadPeerOnline && !activeThread.isSelf && (
+                          <span className="absolute -right-0.5 -bottom-0.5 h-3 w-3 rounded-full border-2 border-[var(--chat-header-btn-bg,#FFFFFF)] bg-[#28C76F]" />
                         )}
                       </div>
-                    </div>
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <h1 className="truncate text-sm font-bold text-[var(--chat-text)] sm:text-base">
+                            {activeThread.name}
+                          </h1>
+                          {isActiveMuted && (
+                            <span
+                              title="Notifications muted"
+                              className="rounded-full bg-[var(--chat-surface)] px-1.5 py-0.5 text-[10px] text-[var(--chat-text-muted)]"
+                            >
+                              Muted
+                            </span>
+                          )}
+                        </div>
+                        <p className="truncate text-xs text-[var(--chat-text-muted)]">
+                          {isThreadPeerTyping
+                            ? "typing..."
+                            : activeThread.isSelf
+                              ? activeThread.statusText
+                              : activeThread.noteText
+                                ? activeThread.noteText
+                                : `${activeThread.handle} · ${isThreadPeerOnline ? "online" : "offline"
+                                }`}
+                        </p>
+                      </div>
+                    </button>
                   </div>
-                </button>
-              );
-            })
-          )}
-        </div>
 
-        {/* Mobile Floating Pill Dock + Separate Circular + Button */}
-        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex items-center justify-center gap-3 px-4 md:hidden">
-          <nav className="pointer-events-auto flex max-w-[300px] flex-1 items-center justify-between rounded-full border border-[var(--chat-border)] bg-[var(--chat-dock-bg)] px-2 py-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.28)] backdrop-blur-xl">
-            {(
-              [
-                { id: "chats", label: "Chats" },
-                { id: "calls", label: "Call" },
-                { id: "updates", label: "Updates" },
-                { id: "profile", label: "Profile" },
-              ] as const
-            ).map((item) => {
-              const active = navSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setMobileProfileTarget(null);
-                    setNavSection(item.id);
-                  }}
-                  className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full px-3.5 py-1.5 text-[10px] font-semibold transition ${
-                    active
-                      ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)]"
-                      : "text-[var(--chat-text-muted)] hover:text-[var(--chat-text)]"
-                  }`}
-                >
-                  {item.id === "chats" && (
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-4 w-4"
-                      fill={active ? "currentColor" : "none"}
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCallClick("video")}
+                      aria-label="WebRTC video call"
+                      title="Video Call (WebRTC)"
+                      className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--chat-header-btn-bg,var(--chat-surface))] text-[var(--chat-text)] shadow-[0_2px_8px_rgba(35,34,52,0.06)] transition hover:opacity-85"
                     >
-                      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                    </svg>
-                  )}
-                  {item.id === "calls" && (
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-4 w-4"
-                      fill={active ? "currentColor" : "none"}
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
-                    </svg>
-                  )}
-                  {item.id === "updates" && (
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-4 w-4"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                    >
-                      <path d="M12 3a9 9 0 0 1 6.36 2.64" />
-                      <path d="M21 12a9 9 0 0 1-2.64 6.36" />
-                      <path d="M12 21a9 9 0 0 1-6.36-2.64" />
-                      <path d="M3 12a9 9 0 0 1 2.64-6.36" />
-                      <circle cx="12" cy="12" r="2.5" fill="currentColor" />
-                    </svg>
-                  )}
-                  {item.id === "profile" && (
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-4 w-4"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <circle cx="12" cy="8" r="4" />
-                      <path d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6" />
-                    </svg>
-                  )}
-                  <span>{item.label}</span>
-                  {item.id === "chats" && totalUnread > 0 && !active && (
-                    <span className="absolute top-1.5 right-3 h-2 w-2 rounded-full bg-[#E5484D]" />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        className="h-4.5 w-4.5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <polygon points="23 7 16 12 23 17 23 7" />
+                        <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+                      </svg>
+                    </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setNewChatError(null);
-              setNewChatOpen(true);
-            }}
-            aria-label="New chat"
-            className="pointer-events-auto flex h-13 w-13 shrink-0 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-dock-bg)] text-2xl font-light text-[var(--chat-text)] shadow-[0_14px_30px_rgba(0,0,0,0.25)] backdrop-blur-xl transition active:scale-95"
-          >
-            +
-          </button>
-        </div>
-      </section>
-
-      {/* 3. Active Chat Area (Theme-Aware on BOTH Desktop & Mobile) */}
-      <section
-        style={activeChatStyle}
-        className={`relative flex h-full flex-1 flex-col bg-[var(--chat-bg)] text-[var(--chat-text)] ${
-          mobileShowChat && !showMobileProfileScreen ? "flex" : "hidden md:flex"
-        }`}
-      >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background: resolvedChatBackground,
-          }}
-        />
-
-        {activeThread ? (
-          <>
-            {/* Top Frosted Chat Header */}
-            <header className="relative z-20 flex h-16 shrink-0 items-center justify-between border-b border-[var(--chat-border)] bg-[var(--chat-header-bg)] px-2.5 text-[var(--chat-text)] backdrop-blur-xl sm:px-5">
-              <div className="flex min-w-0 items-center gap-2">
-                {!showDesktopSidebar && (
-                  <button
-                    type="button"
-                    onClick={() => setShowDesktopSidebar(true)}
-                    aria-label="Open chats sidebar"
-                    title="Show Chats sidebar"
-                    className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] md:flex"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-4 w-4"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                    <button
+                      type="button"
+                      onClick={() => handleCallClick("audio")}
+                      aria-label="WebRTC audio call"
+                      title="Audio Call (WebRTC)"
+                      className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--chat-header-btn-bg,var(--chat-surface))] text-[var(--chat-text)] shadow-[0_2px_8px_rgba(35,34,52,0.06)] transition hover:opacity-85"
                     >
-                      <rect x="3" y="3" width="18" height="18" rx="2" />
-                      <line x1="9" y1="3" x2="9" y2="21" />
-                    </svg>
-                  </button>
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        className="h-4.5 w-4.5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
+                      </svg>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDesktopProfileMode("contact");
+                        setShowDesktopProfile((prev) => !prev);
+                      }}
+                      aria-label="Toggle profile info panel"
+                      className={`hidden h-10 w-10 items-center justify-center rounded-full shadow-[0_2px_8px_rgba(35,34,52,0.06)] transition md:flex ${showDesktopProfile
+                        ? "bg-[var(--chat-surface-strong)] text-[var(--chat-text)]"
+                        : "bg-[var(--chat-header-btn-bg,var(--chat-surface))] text-[var(--chat-text)] hover:opacity-85"
+                        }`}
+                    >
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        className="h-4.5 w-4.5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <circle cx="11" cy="11" r="8" />
+                        <path d="m21 21-4.3-4.3" />
+                      </svg>
+                    </button>
+
+                    <ChatInsideMenu
+                      triggerClassName="h-10 w-10 bg-[var(--chat-header-btn-bg,var(--chat-surface))] text-[var(--chat-text)] shadow-[0_2px_8px_rgba(35,34,52,0.06)] hover:opacity-85"
+                      contactName={activeThread.name}
+                      isMuted={isActiveMuted}
+                      isBlocked={isActiveBlocked}
+                      activeThemeId={activeThemeId}
+                      onViewContact={() => {
+                        setMobileProfileTarget("contact");
+                        setDesktopProfileMode("contact");
+                        setShowDesktopProfile(true);
+                      }}
+                      onToggleMute={() => {
+                        const id = activeThread.id;
+                        setMutedThreadIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(id)) next.delete(id);
+                          else next.add(id);
+                          return next;
+                        });
+                      }}
+                      onToggleBlock={() => {
+                        const id = activeThread.id;
+                        setBlockedThreadIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(id)) next.delete(id);
+                          else next.add(id);
+                          return next;
+                        });
+                      }}
+                      onSelectTheme={(themeId) => {
+                        setThemeByThread((prev) => ({
+                          ...prev,
+                          [activeThread.id]: themeId,
+                        }));
+                      }}
+                      onReportSubmit={(reason) => {
+                        setChatNotice(
+                          `Reported ${activeThread.name} (${reason}). Thank you for keeping Hiee! safe.`
+                        );
+                      }}
+                    />
+                  </div>
+                </header>
+
+                {chatNotice && (
+                  <div className="relative z-10 flex items-center justify-between border-b border-[var(--chat-border)] bg-[var(--chat-notice-bg)] px-4 py-2 text-xs text-[var(--chat-notice-text)]">
+                    <span>{chatNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setChatNotice(null)}
+                      className="font-bold hover:underline"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => setMobileShowChat(false)}
-                  aria-label="Back to conversations"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] md:hidden"
-                >
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 24 24"
-                    className="h-5 w-5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M15 18l-6-6 6-6" />
-                  </svg>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileProfileTarget("contact");
-                    setDesktopProfileMode("contact");
-                    setShowDesktopProfile(true);
-                  }}
-                  className="flex min-w-0 items-center gap-2.5 text-left"
-                >
-                  <div
-                    className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${activeThread.avatarBg} text-xs font-bold text-white`}
-                  >
-                    {activeThread.initials}
-                    {isThreadPeerOnline && !activeThread.isSelf && (
-                      <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[var(--chat-bg)] bg-emerald-400" />
-                    )}
+                {webrtc.callError && (
+                  <div className="relative z-10 flex items-center justify-between border-b border-red-400/20 bg-red-950/70 px-4 py-2 text-xs text-red-200">
+                    <span>{webrtc.callError}</span>
+                    <button
+                      type="button"
+                      onClick={webrtc.clearCallError}
+                      className="font-bold hover:underline"
+                    >
+                      Dismiss
+                    </button>
                   </div>
+                )}
 
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <h1 className="truncate text-sm font-bold text-[var(--chat-text)] sm:text-base">
-                        {activeThread.name}
-                      </h1>
-                      {isActiveMuted && (
-                        <span
-                          title="Notifications muted"
-                          className="rounded-full bg-[var(--chat-surface)] px-1.5 py-0.5 text-[10px] text-[var(--chat-text-muted)]"
-                        >
-                          Muted
-                        </span>
-                      )}
+                {/* Pinned Message Bar */}
+                {activeThread.pinnedText && (
+                  <div className="relative z-10 flex items-center justify-between gap-3 border-b border-[var(--chat-border)] bg-[var(--chat-surface)] px-4 py-2 text-xs backdrop-blur-md">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="h-6 w-0.5 shrink-0 rounded-full bg-[var(--chat-accent-soft)]" />
+                      <div className="min-w-0">
+                        <p className="font-bold text-[var(--chat-accent-tint)]">
+                          Pinned Message
+                        </p>
+                        <p className="truncate text-[var(--chat-text-muted)]">
+                          {activeThread.pinnedText}
+                        </p>
+                      </div>
                     </div>
-                    <p className="truncate text-xs text-[var(--chat-text-muted)]">
-                      {isThreadPeerTyping
-                        ? "typing..."
-                        : activeThread.isSelf
-                          ? activeThread.statusText
-                          : `${activeThread.handle} · ${
-                              isThreadPeerOnline ? "online" : "offline"
-                            }`}
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handlePin(null)}
+                      aria-label="Unpin message"
+                      className="shrink-0 text-[var(--chat-text-muted)] transition hover:text-[var(--chat-text)]"
+                    >
+                      ✕
+                    </button>
                   </div>
-                </button>
-              </div>
+                )}
 
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => handleCallClick("video")}
-                  aria-label="WebRTC video call"
-                  title="Video Call (WebRTC)"
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-                >
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 24 24"
-                    className="h-5 w-5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <polygon points="23 7 16 12 23 17 23 7" />
-                    <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-                  </svg>
-                </button>
+                {/* Bookmarked filter indicator */}
+                {showBookmarkedOnly && (
+                  <div className="relative z-10 flex items-center justify-between border-b border-[var(--chat-border)] bg-[var(--chat-notice-bg)] px-4 py-2 text-xs text-[var(--chat-notice-text)]">
+                    <span>Showing bookmarked messages</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowBookmarkedOnly(false)}
+                      className="font-bold underline"
+                    >
+                      Show all
+                    </button>
+                  </div>
+                )}
 
-                <button
-                  type="button"
-                  onClick={() => handleCallClick("audio")}
-                  aria-label="WebRTC audio call"
-                  title="Audio Call (WebRTC)"
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-                >
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 24 24"
-                    className="h-5 w-5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
-                  </svg>
-                </button>
-
-                <button
-                  type="button"
+                {/* Message Feed (flush directly above text bar with zero gap) */}
+                <div
                   onClick={() => {
-                    setDesktopProfileMode("contact");
-                    setShowDesktopProfile((prev) => !prev);
+                    if (actionMsgId) setActionMsgId(null);
+                    if (emojiMenuOpen) setEmojiMenuOpen(false);
                   }}
-                  aria-label="Toggle profile info panel"
-                  className={`hidden h-9 w-9 items-center justify-center rounded-full transition md:flex ${
-                    showDesktopProfile
-                      ? "bg-[var(--chat-surface-strong)] text-[var(--chat-text)]"
-                      : "text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-                  }`}
+                  className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 pt-3 pb-0 sm:px-6 sm:pt-4 sm:pb-0"
                 >
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 24 24"
-                    className="h-5 w-5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="12" y1="16" x2="12" y2="12" />
-                    <line x1="12" y1="8" x2="12.01" y2="8" />
-                  </svg>
-                </button>
+                  <div className="mt-auto flex w-full flex-col gap-3">
 
-                <ChatInsideMenu
-                  contactName={activeThread.name}
-                  isMuted={isActiveMuted}
-                  isBlocked={isActiveBlocked}
-                  activeThemeId={activeThemeId}
-                  onViewContact={() => {
-                    setMobileProfileTarget("contact");
-                    setDesktopProfileMode("contact");
-                    setShowDesktopProfile(true);
-                  }}
-                  onToggleMute={() => {
-                    const id = activeThread.id;
-                    setMutedThreadIds((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(id)) next.delete(id);
-                      else next.add(id);
-                      return next;
-                    });
-                  }}
-                  onToggleBlock={() => {
-                    const id = activeThread.id;
-                    setBlockedThreadIds((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(id)) next.delete(id);
-                      else next.add(id);
-                      return next;
-                    });
-                  }}
-                  onSelectTheme={(themeId) => {
-                    setThemeByThread((prev) => ({
-                      ...prev,
-                      [activeThread.id]: themeId,
-                    }));
-                  }}
-                  onReportSubmit={(reason) => {
-                    setChatNotice(
-                      `Reported ${activeThread.name} (${reason}). Thank you for keeping H!. safe.`
-                    );
-                  }}
-                />
-              </div>
-            </header>
+                    {loadingThread && displayedMessages.length === 0 ? (
+                      <div className="py-10 text-center text-xs text-[var(--chat-text-muted)]">
+                        Loading messages...
+                      </div>
+                    ) : displayedMessages.length === 0 ? (
+                      <div className="py-12 text-center text-sm text-[var(--chat-text-muted)]">
+                        Say hi to{" "}
+                        <span className="font-semibold text-[var(--chat-accent-soft)]">
+                          {activeThread.name}
+                        </span>{" "}
+                        to start chatting!
+                      </div>
+                    ) : (
+                      displayedMessages.map((msg) => {
+                        const isMe = msg.sender === "me";
+                        const showActionBar = actionMsgId === msg.id;
+                        const isDeleted = Boolean(msg.deletedForEveryone);
+                        const isMediaMsg = Boolean(
+                          msg.attachmentUrl || msg.attachmentLabel
+                        );
+                        const canEditText = isMe && !isDeleted && !isMediaMsg;
+                        const canDeleteEveryone = isMe && !isDeleted;
 
-            {chatNotice && (
-              <div className="relative z-10 flex items-center justify-between border-b border-[var(--chat-border)] bg-[var(--chat-notice-bg)] px-4 py-2 text-xs text-[var(--chat-notice-text)]">
-                <span>{chatNotice}</span>
-                <button
-                  type="button"
-                  onClick={() => setChatNotice(null)}
-                  className="font-bold hover:underline"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
-
-            {webrtc.callError && (
-              <div className="relative z-10 flex items-center justify-between border-b border-red-400/20 bg-red-950/70 px-4 py-2 text-xs text-red-200">
-                <span>{webrtc.callError}</span>
-                <button
-                  type="button"
-                  onClick={webrtc.clearCallError}
-                  className="font-bold hover:underline"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
-
-            {/* Pinned Message Bar */}
-            {activeThread.pinnedText && (
-              <div className="relative z-10 flex items-center justify-between gap-3 border-b border-[var(--chat-border)] bg-[var(--chat-surface)] px-4 py-2 text-xs backdrop-blur-md">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="h-6 w-0.5 shrink-0 rounded-full bg-[var(--chat-accent-soft)]" />
-                  <div className="min-w-0">
-                    <p className="font-bold text-[var(--chat-accent-tint)]">
-                      Pinned Message
-                    </p>
-                    <p className="truncate text-[var(--chat-text-muted)]">
-                      {activeThread.pinnedText}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handlePin(null)}
-                  aria-label="Unpin message"
-                  className="shrink-0 text-[var(--chat-text-muted)] transition hover:text-[var(--chat-text)]"
-                >
-                  ✕
-                </button>
-              </div>
-            )}
-
-            {/* Bookmarked filter indicator */}
-            {showBookmarkedOnly && (
-              <div className="relative z-10 flex items-center justify-between border-b border-[var(--chat-border)] bg-[var(--chat-notice-bg)] px-4 py-2 text-xs text-[var(--chat-notice-text)]">
-                <span>Showing bookmarked messages</span>
-                <button
-                  type="button"
-                  onClick={() => setShowBookmarkedOnly(false)}
-                  className="font-bold underline"
-                >
-                  Show all
-                </button>
-              </div>
-            )}
-
-            {/* Message Feed (Theme-Aware Bubbles on Desktop & Mobile) */}
-            <div
-              onClick={() => {
-                if (actionMsgId) setActionMsgId(null);
-                if (emojiMenuOpen) setEmojiMenuOpen(false);
-              }}
-              className="relative z-10 flex-1 overflow-y-auto px-3.5 py-4 sm:px-6 sm:py-5"
-            >
-              <div className="flex w-full flex-col gap-3">
-                <div className="my-2 flex justify-center">
-                  <span className="rounded-full bg-[var(--chat-surface)] px-3.5 py-1 text-[11px] font-semibold text-[var(--chat-text-muted)] backdrop-blur-xs">
-                    Today
-                  </span>
-                </div>
-
-                {loadingThread && displayedMessages.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-[var(--chat-text-muted)]">
-                    Loading messages...
-                  </div>
-                ) : displayedMessages.length === 0 ? (
-                  <div className="py-12 text-center text-sm text-[var(--chat-text-muted)]">
-                    Say hi to{" "}
-                    <span className="font-semibold text-[var(--chat-accent-soft)]">
-                      {activeThread.name}
-                    </span>{" "}
-                    to start chatting!
-                  </div>
-                ) : (
-                  displayedMessages.map((msg) => {
-                    const isMe = msg.sender === "me";
-                    const showActionBar = actionMsgId === msg.id;
-                    const isDeleted = Boolean(msg.deletedForEveryone);
-                    const isMediaMsg = Boolean(
-                      msg.attachmentUrl || msg.attachmentLabel
-                    );
-                    const canEditText = isMe && !isDeleted && !isMediaMsg;
-                    const canDeleteEveryone = isMe && !isDeleted;
-
-                    return (
-                      <div
-                        key={msg.id}
-                        className={`group flex items-end gap-2 ${
-                          isMe ? "justify-end" : "justify-start"
-                        }`}
-                      >
-                        {!isMe && (
+                        return (
                           <div
-                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${activeThread.avatarBg} text-[10px] font-bold text-white`}
+                            key={msg.id}
+                            className={`group flex items-end gap-2 ${isMe ? "justify-end" : "justify-start"
+                              }`}
                           >
-                            {activeThread.initials}
-                          </div>
-                        )}
+                            {!isMe && (
+                              <div
+                                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${activeThread.avatarBg} text-[11px] font-bold text-[#232234] shadow-xs`}
+                              >
+                                {activeThread.initials}
+                              </div>
+                            )}
 
-                        {isMe && !msg.id.startsWith("temp_") && (
-                          <div className="hidden items-center gap-1 opacity-0 transition group-hover:opacity-100 sm:flex">
-                            {!isDeleted && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setReplyTo(msg)}
-                                  title="Reply"
-                                  className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-                                >
-                                  <svg
-                                    aria-hidden="true"
-                                    viewBox="0 0 24 24"
-                                    className="h-3.5 w-3.5"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="2"
-                                  >
-                                    <polyline points="9 17 4 12 9 7" />
-                                    <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
-                                  </svg>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setReactingMsgId(
-                                      reactingMsgId === msg.id ? null : msg.id
-                                    )
-                                  }
-                                  title="React"
-                                  className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-                                >
-                                  <svg
-                                    aria-hidden="true"
-                                    viewBox="0 0 24 24"
-                                    className="h-3.5 w-3.5"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="2"
-                                  >
-                                    <circle cx="12" cy="12" r="10" />
-                                    <path d="M8 14s1.5 2 4 2 4-2 4-2" />
-                                    <line x1="9" y1="9" x2="9.01" y2="9" />
-                                    <line x1="15" y1="9" x2="15.01" y2="9" />
-                                  </svg>
-                                </button>
-                                {canEditText && (
-                                  <button
-                                    type="button"
-                                    onClick={() => startEditMessage(msg)}
-                                    title="Edit text message"
-                                    className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-                                  >
-                                    <svg
-                                      aria-hidden="true"
-                                      viewBox="0 0 24 24"
-                                      className="h-3.5 w-3.5"
-                                      fill="none"
-                                      stroke="currentColor"
-                                      strokeWidth="2"
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
+                            {isMe && !msg.id.startsWith("temp_") && (
+                              <div className="hidden items-center gap-1 opacity-0 transition group-hover:opacity-100 sm:flex">
+                                {!isDeleted && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setReplyTo(msg)}
+                                      title="Reply"
+                                      className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
                                     >
-                                      <path d="M12 20h9" />
-                                      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                                    </svg>
-                                  </button>
+                                      <svg
+                                        aria-hidden="true"
+                                        viewBox="0 0 24 24"
+                                        className="h-3.5 w-3.5"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                      >
+                                        <polyline points="9 17 4 12 9 7" />
+                                        <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+                                      </svg>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setReactingMsgId(
+                                          reactingMsgId === msg.id ? null : msg.id
+                                        )
+                                      }
+                                      title="React"
+                                      className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                                    >
+                                      <svg
+                                        aria-hidden="true"
+                                        viewBox="0 0 24 24"
+                                        className="h-3.5 w-3.5"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                      >
+                                        <circle cx="12" cy="12" r="10" />
+                                        <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+                                        <line x1="9" y1="9" x2="9.01" y2="9" />
+                                        <line x1="15" y1="9" x2="15.01" y2="9" />
+                                      </svg>
+                                    </button>
+                                    {canEditText && (
+                                      <button
+                                        type="button"
+                                        onClick={() => startEditMessage(msg)}
+                                        title="Edit text message"
+                                        className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                                      >
+                                        <svg
+                                          aria-hidden="true"
+                                          viewBox="0 0 24 24"
+                                          className="h-3.5 w-3.5"
+                                          fill="none"
+                                          stroke="currentColor"
+                                          strokeWidth="2"
+                                          strokeLinecap="round"
+                                          strokeLinejoin="round"
+                                        >
+                                          <path d="M12 20h9" />
+                                          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                        </svg>
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => void handlePin(msg.id)}
+                                      title="Pin"
+                                      className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                                    >
+                                      <svg
+                                        aria-hidden="true"
+                                        viewBox="0 0 24 24"
+                                        className="h-3.5 w-3.5"
+                                        fill="currentColor"
+                                      >
+                                        <path d="M16 3H8v2l2 2v5l-2 2v2h3v5l1 1 1-1v-5h3v-2l-2-2V7l2-2V3z" />
+                                      </svg>
+                                    </button>
+                                  </>
                                 )}
                                 <button
                                   type="button"
-                                  onClick={() => void handlePin(msg.id)}
-                                  title="Pin"
-                                  className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                                  onClick={() => {
+                                    setActionMsgId(null);
+                                    setDeleteTargetMsg(msg);
+                                  }}
+                                  title={
+                                    canDeleteEveryone
+                                      ? "Delete for me / Delete for everyone"
+                                      : "Delete for me"
+                                  }
+                                  className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[#E5484D] backdrop-blur-md hover:bg-red-500/15"
                                 >
                                   <svg
                                     aria-hidden="true"
                                     viewBox="0 0 24 24"
                                     className="h-3.5 w-3.5"
-                                    fill="currentColor"
-                                  >
-                                    <path d="M16 3H8v2l2 2v5l-2 2v2h3v5l1 1 1-1v-5h3v-2l-2-2V7l2-2V3z" />
-                                  </svg>
-                                </button>
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActionMsgId(null);
-                                setDeleteTargetMsg(msg);
-                              }}
-                              title={
-                                canDeleteEveryone
-                                  ? "Delete for me / Delete for everyone"
-                                  : "Delete for me"
-                              }
-                              className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[#E5484D] backdrop-blur-md hover:bg-red-500/15"
-                            >
-                              <svg
-                                aria-hidden="true"
-                                viewBox="0 0 24 24"
-                                className="h-3.5 w-3.5"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              >
-                                <polyline points="3 6 5 6 21 6" />
-                                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                                <path d="M10 11v6" />
-                                <path d="M14 11v6" />
-                              </svg>
-                            </button>
-                          </div>
-                        )}
-
-                        <div className="relative max-w-[82%] sm:max-w-[70%]">
-                          {reactingMsgId === msg.id && !isDeleted && (
-                            <div
-                              className={`absolute -top-10 z-20 flex items-center gap-1 rounded-full border border-[var(--chat-border)] bg-[var(--chat-popover-bg)] px-2.5 py-1 shadow-xl backdrop-blur-md ${
-                                isMe ? "right-0" : "left-0"
-                              }`}
-                            >
-                              {QUICK_EMOJIS.map((emoji) => (
-                                <button
-                                  key={emoji}
-                                  type="button"
-                                  onClick={() =>
-                                    void handleToggleReaction(msg.id, emoji)
-                                  }
-                                  className="rounded-full p-1 text-sm transition hover:scale-125"
-                                >
-                                  {emoji}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-
-                          {showActionBar && !msg.id.startsWith("temp_") && (
-                            <div
-                              onClick={(e) => e.stopPropagation()}
-                              className={`mb-1.5 flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg)] px-2.5 py-1 text-[var(--chat-text)] shadow-xl backdrop-blur-md ${
-                                isMe ? "ml-auto w-fit" : "w-fit"
-                              }`}
-                            >
-                              {!isDeleted && (
-                                <>
-                                  {QUICK_EMOJIS.slice(0, 4).map((emoji) => (
-                                    <button
-                                      key={emoji}
-                                      type="button"
-                                      onClick={() =>
-                                        void handleToggleReaction(msg.id, emoji)
-                                      }
-                                      className="p-0.5 text-sm"
-                                    >
-                                      {emoji}
-                                    </button>
-                                  ))}
-                                  <span className="h-3.5 w-px bg-[var(--chat-border)]" />
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setReplyTo(msg);
-                                      setActionMsgId(null);
-                                    }}
-                                    className="px-1.5 text-xs font-semibold text-[var(--chat-accent-soft)]"
-                                  >
-                                    Reply
-                                  </button>
-                                  {canEditText && (
-                                    <button
-                                      type="button"
-                                      onClick={() => startEditMessage(msg)}
-                                      className="px-1.5 text-xs font-semibold text-[var(--chat-text)]"
-                                    >
-                                      Edit
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => void handlePin(msg.id)}
-                                    className="px-1 text-xs font-semibold text-[var(--chat-text)]"
-                                  >
-                                    Pin
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleBookmark(msg.id)}
-                                    className="px-1 text-xs font-semibold text-[var(--chat-accent-soft)]"
-                                  >
-                                    {bookmarkedMessageIds.has(msg.id)
-                                      ? "Saved"
-                                      : "Save"}
-                                  </button>
-                                </>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActionMsgId(null);
-                                  setDeleteTargetMsg(msg);
-                                }}
-                                className="px-1.5 text-xs font-semibold text-[#E5484D]"
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          )}
-
-                          {msg.replyTo && !isDeleted && (
-                            <div className="mb-1 rounded-xl border-l-2 border-[var(--chat-accent-soft)] bg-[var(--chat-surface)] px-3 py-1.5 text-[11px] text-[var(--chat-text)] backdrop-blur-xs">
-                              <p className="font-bold">
-                                Replying to {msg.replyTo.senderName}
-                              </p>
-                              <p className="truncate opacity-80">
-                                {msg.replyTo.text}
-                              </p>
-                            </div>
-                          )}
-
-                          {!isDeleted &&
-                            (msg.attachmentUrl || msg.attachmentLabel) &&
-                            mediaVisible && (
-                            <>
-                              {msg.attachmentType === "image" && msg.attachmentUrl ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setLightboxImageUrl(msg.attachmentUrl ?? null);
-                                  }}
-                                  className="mb-1.5 block overflow-hidden rounded-2xl border border-[var(--chat-border)] shadow-md transition hover:opacity-95"
-                                >
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={msg.attachmentUrl}
-                                    alt={msg.attachmentLabel || "Photo"}
-                                    className="max-h-72 w-full max-w-[290px] object-cover"
-                                  />
-                                </button>
-                              ) : msg.attachmentType === "video" &&
-                                msg.attachmentUrl ? (
-                                <div
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="mb-1.5 overflow-hidden rounded-2xl border border-[var(--chat-border)] bg-black shadow-md"
-                                >
-                                  <video
-                                    src={msg.attachmentUrl}
-                                    controls
-                                    playsInline
-                                    className="max-h-72 w-full max-w-[300px]"
-                                  />
-                                </div>
-                              ) : msg.attachmentType === "audio" &&
-                                msg.attachmentUrl ? null : msg.attachmentType ===
-                                  "file" && msg.attachmentUrl ? (
-                                <a
-                                  href={msg.attachmentUrl}
-                                  download={msg.attachmentLabel || "file"}
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="mb-1.5 flex items-center gap-2.5 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] px-3 py-2.5 text-xs text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
-                                >
-                                  <svg
-                                    aria-hidden="true"
-                                    viewBox="0 0 24 24"
-                                    className="h-5 w-5 shrink-0 text-[var(--chat-accent-soft)]"
                                     fill="none"
                                     stroke="currentColor"
                                     strokeWidth="2"
                                     strokeLinecap="round"
                                     strokeLinejoin="round"
                                   >
-                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                    <polyline points="14 2 14 8 20 8" />
+                                    <polyline points="3 6 5 6 21 6" />
+                                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                                    <path d="M10 11v6" />
+                                    <path d="M14 11v6" />
                                   </svg>
-                                  <span className="min-w-0 flex-1 truncate font-semibold">
-                                    {msg.attachmentLabel || "Download file"}
-                                  </span>
-                                  <span className="shrink-0 font-bold text-[var(--chat-accent-soft)]">
-                                    Save
-                                  </span>
-                                </a>
-                              ) : (
-                                <div className="relative my-2 flex items-center justify-center py-2">
-                                  <div className="h-28 w-24 -rotate-6 rounded-2xl border border-white/20 bg-gradient-to-br from-[#D66870]/80 to-[#78244C]/90 shadow-lg" />
-                                  <div className="z-10 -mx-6 flex h-32 w-28 flex-col items-center justify-center rounded-2xl border border-white/30 bg-gradient-to-br from-[#FCE6CF] via-[#E9A87B] to-[#8B2B58] p-2 text-center shadow-xl">
-                                    <svg
-                                      aria-hidden="true"
-                                      viewBox="0 0 24 24"
-                                      className="mb-1 h-6 w-6 text-white"
-                                      fill="none"
-                                      stroke="currentColor"
-                                      strokeWidth="2"
+                                </button>
+                              </div>
+                            )}
+
+                            <div className="relative max-w-[82%] sm:max-w-[70%]">
+                              {reactingMsgId === msg.id && !isDeleted && (
+                                <div
+                                  className={`absolute -top-10 z-20 flex items-center gap-1 rounded-full border border-[var(--chat-border)] bg-[var(--chat-popover-bg)] px-2.5 py-1 shadow-xl backdrop-blur-md ${isMe ? "right-0" : "left-0"
+                                    }`}
+                                >
+                                  {QUICK_EMOJIS.map((emoji) => (
+                                    <button
+                                      key={emoji}
+                                      type="button"
+                                      onClick={() =>
+                                        void handleToggleReaction(msg.id, emoji)
+                                      }
+                                      className="rounded-full p-1 text-sm transition hover:scale-125"
                                     >
-                                      <rect x="3" y="3" width="18" height="18" rx="2" />
-                                      <circle cx="8.5" cy="8.5" r="1.5" />
-                                      <polyline points="21 15 16 10 5 21" />
-                                    </svg>
-                                    <span className="w-full truncate text-[10px] font-bold text-white">
-                                      {msg.attachmentLabel}
-                                    </span>
-                                  </div>
-                                  <div className="h-28 w-24 rotate-6 rounded-2xl border border-white/20 bg-gradient-to-br from-[#E39B4B]/80 to-[#5A1C46]/90 shadow-lg" />
+                                      {emoji}
+                                    </button>
+                                  ))}
                                 </div>
                               )}
-                            </>
-                          )}
 
-                          <div
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActionMsgId(showActionBar ? null : msg.id);
-                            }}
-                            onDoubleClick={() => {
-                              if (!isDeleted) {
-                                void handleToggleReaction(msg.id, "❤️");
-                              }
-                            }}
-                            style={{
-                              background: isMe
-                                ? "var(--chat-bubble-me-bg)"
-                                : "var(--chat-bubble-them-bg)",
-                              color: isMe
-                                ? "var(--chat-bubble-me-text)"
-                                : "var(--chat-bubble-them-text)",
-                            }}
-                            className={`cursor-pointer rounded-2xl border border-[var(--chat-border)] px-4 py-2.5 text-sm leading-relaxed shadow-sm ${
-                              isMe
-                                ? "rounded-br-sm"
-                                : "rounded-bl-sm backdrop-blur-md"
-                            }`}
-                          >
-                            {!isMe && (
-                              <p className="mb-0.5 text-[11px] font-semibold text-[var(--chat-accent-soft)]">
-                                {activeThread.name}
-                              </p>
-                            )}
-                            {isDeleted ? (
-                              <p className="flex items-center gap-1.5 text-xs italic opacity-75">
-                                <span aria-hidden="true">🚫</span>
-                                <span>This message was deleted</span>
-                              </p>
-                            ) : msg.attachmentType === "audio" &&
-                              msg.attachmentUrl ? (
-                              <VoiceMessagePlayer
-                                src={msg.attachmentUrl}
-                                durationSeconds={msg.attachmentDuration}
-                                isMe={isMe}
-                              />
-                            ) : (
-                              <p className="whitespace-pre-wrap">{msg.text}</p>
-                            )}
-                            <div
-                              style={{
-                                color: isMe
-                                  ? "var(--chat-bubble-me-muted)"
-                                  : "var(--chat-bubble-them-muted)",
-                              }}
-                              className="mt-1 flex items-center justify-end gap-1.5 text-[10px]"
-                            >
-                              {msg.edited && !isDeleted && (
-                                <span className="italic opacity-80">Edited</span>
+                              {showActionBar && !msg.id.startsWith("temp_") && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className={`mb-1.5 flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg)] px-2.5 py-1 text-[var(--chat-text)] shadow-xl backdrop-blur-md ${isMe ? "ml-auto w-fit" : "w-fit"
+                                    }`}
+                                >
+                                  {!isDeleted && (
+                                    <>
+                                      {QUICK_EMOJIS.slice(0, 4).map((emoji) => (
+                                        <button
+                                          key={emoji}
+                                          type="button"
+                                          onClick={() =>
+                                            void handleToggleReaction(msg.id, emoji)
+                                          }
+                                          className="p-0.5 text-sm"
+                                        >
+                                          {emoji}
+                                        </button>
+                                      ))}
+                                      <span className="h-3.5 w-px bg-[var(--chat-border)]" />
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setReplyTo(msg);
+                                          setActionMsgId(null);
+                                        }}
+                                        className="px-1.5 text-xs font-semibold text-[var(--chat-accent-soft)]"
+                                      >
+                                        Reply
+                                      </button>
+                                      {canEditText && (
+                                        <button
+                                          type="button"
+                                          onClick={() => startEditMessage(msg)}
+                                          className="px-1.5 text-xs font-semibold text-[var(--chat-text)]"
+                                        >
+                                          Edit
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => void handlePin(msg.id)}
+                                        className="px-1 text-xs font-semibold text-[var(--chat-text)]"
+                                      >
+                                        Pin
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleBookmark(msg.id)}
+                                        className="px-1 text-xs font-semibold text-[var(--chat-accent-soft)]"
+                                      >
+                                        {bookmarkedMessageIds.has(msg.id)
+                                          ? "Saved"
+                                          : "Save"}
+                                      </button>
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActionMsgId(null);
+                                      setDeleteTargetMsg(msg);
+                                    }}
+                                    className="px-1.5 text-xs font-semibold text-[#E5484D]"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
                               )}
-                              <span>{msg.time}</span>
-                              {!msg.id.startsWith("temp_") && (
-                                <button
-                                  type="button"
+
+                              {msg.replyTo && !isDeleted && (
+                                <div className="mb-1 rounded-xl border-l-2 border-[var(--chat-accent-soft)] bg-[var(--chat-surface)] px-3 py-1.5 text-[11px] text-[var(--chat-text)] backdrop-blur-xs">
+                                  <p className="font-bold">
+                                    Replying to {msg.replyTo.senderName}
+                                  </p>
+                                  <p className="truncate opacity-80">
+                                    {msg.replyTo.text}
+                                  </p>
+                                </div>
+                              )}
+
+                              {!isDeleted &&
+                                msg.attachmentType &&
+                                msg.attachmentType !== "audio" &&
+                                (msg.attachmentUrl || msg.attachmentLabel) &&
+                                mediaVisible ? (
+                                <div
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setActionMsgId(showActionBar ? null : msg.id);
                                   }}
-                                  aria-label="Message options"
-                                  title="Options (Edit / Delete)"
-                                  className="rounded px-1 opacity-65 transition hover:bg-white/10 hover:opacity-100"
+                                  onDoubleClick={() => {
+                                    void handleToggleReaction(msg.id, "❤️");
+                                  }}
+                                  style={{
+                                    background: isMe
+                                      ? "var(--chat-bubble-me-bg)"
+                                      : "var(--chat-bubble-them-bg)",
+                                    color: isMe
+                                      ? "var(--chat-bubble-me-text)"
+                                      : "var(--chat-bubble-them-text)",
+                                  }}
+                                  className={`cursor-pointer overflow-hidden rounded-[22px] p-2 shadow-[0_8px_24px_rgba(35,34,52,0.08)] ${isMe
+                                    ? "rounded-br-[6px]"
+                                    : "rounded-bl-[6px]"
+                                    }`}
                                 >
-                                  ⋯
-                                </button>
+                                  {msg.attachmentType === "image" &&
+                                    msg.attachmentUrl ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setLightboxImageUrl(msg.attachmentUrl ?? null);
+                                      }}
+                                      className="block w-full overflow-hidden rounded-[15px] transition hover:opacity-95"
+                                    >
+                                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                                      <img
+                                        src={msg.attachmentUrl}
+                                        alt={msg.attachmentLabel || "Photo"}
+                                        className="max-h-72 w-full max-w-[290px] object-cover"
+                                      />
+                                    </button>
+                                  ) : msg.attachmentType === "video" &&
+                                    msg.attachmentUrl ? (
+                                    <div
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="overflow-hidden rounded-[15px] bg-black"
+                                    >
+                                      <video
+                                        src={msg.attachmentUrl}
+                                        controls
+                                        playsInline
+                                        className="max-h-72 w-full max-w-[300px]"
+                                      />
+                                    </div>
+                                  ) : msg.attachmentType === "file" &&
+                                    msg.attachmentUrl ? (
+                                    <a
+                                      href={msg.attachmentUrl}
+                                      download={msg.attachmentLabel || "file"}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="flex items-center gap-2.5 rounded-[15px] bg-black/5 px-3 py-2.5 text-xs transition hover:bg-black/10"
+                                    >
+                                      <svg
+                                        aria-hidden="true"
+                                        viewBox="0 0 24 24"
+                                        className="h-5 w-5 shrink-0 opacity-80"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                      >
+                                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                        <polyline points="14 2 14 8 20 8" />
+                                      </svg>
+                                      <span className="min-w-0 flex-1 truncate font-semibold">
+                                        {msg.attachmentLabel || "Download file"}
+                                      </span>
+                                      <span className="shrink-0 font-bold underline">
+                                        Save
+                                      </span>
+                                    </a>
+                                  ) : (
+                                    <div className="rounded-[15px] bg-black/5 px-3 py-2 text-xs font-semibold">
+                                      {msg.attachmentLabel}
+                                    </div>
+                                  )}
+
+                                  {msg.text &&
+                                    msg.text !== "📷 Photo" &&
+                                    msg.text !== "🎥 Video" &&
+                                    msg.text !== "📎 Shared an attachment" && (
+                                      <p className="mt-2 px-1.5 text-sm leading-relaxed whitespace-pre-wrap">
+                                        {msg.text}
+                                      </p>
+                                    )}
+
+                                  <div
+                                    style={{
+                                      color: isMe
+                                        ? "var(--chat-bubble-me-muted)"
+                                        : "var(--chat-bubble-them-muted)",
+                                    }}
+                                    className="mt-1.5 flex items-center justify-end gap-1.5 px-1 text-[10px]"
+                                  >
+                                    {msg.edited && (
+                                      <span className="italic opacity-85">
+                                        Edited
+                                      </span>
+                                    )}
+                                    <span>{msg.time}</span>
+                                    {isMe && (
+                                      <span
+                                        className={`font-bold ${msg.read ? "text-white" : "opacity-75"
+                                          }`}
+                                      >
+                                        {msg.id.startsWith("temp_")
+                                          ? "…"
+                                          : msg.read
+                                            ? "✓✓"
+                                            : "✓"}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              ) : (
+                                <div
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActionMsgId(showActionBar ? null : msg.id);
+                                  }}
+                                  onDoubleClick={() => {
+                                    if (!isDeleted) {
+                                      void handleToggleReaction(msg.id, "❤️");
+                                    }
+                                  }}
+                                  style={{
+                                    background: isMe
+                                      ? "var(--chat-bubble-me-bg)"
+                                      : "var(--chat-bubble-them-bg)",
+                                    color: isMe
+                                      ? "var(--chat-bubble-me-text)"
+                                      : "var(--chat-bubble-them-text)",
+                                  }}
+                                  className={`cursor-pointer leading-relaxed ${chatTextSize === "Large"
+                                    ? "text-base"
+                                    : chatTextSize === "Medium"
+                                      ? "text-[15px]"
+                                      : "text-sm"
+                                    } ${bubbleStyle === "Compact"
+                                      ? "rounded-xl px-3.5 py-2"
+                                      : bubbleStyle === "Pill"
+                                        ? "rounded-[26px] px-4.5 py-2.5"
+                                        : "rounded-[22px] px-4 py-2.5"
+                                    } ${isMe
+                                      ? "rounded-br-[6px] shadow-[0_6px_18px_rgba(74,98,152,0.22)]"
+                                      : "rounded-bl-[6px] shadow-[0_6px_18px_rgba(35,34,52,0.08)]"
+                                    }`}
+                                >
+                                  {isDeleted ? (
+                                    <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
+                                      <p className="flex items-center gap-1.5 text-xs italic opacity-75">
+                                        <span aria-hidden="true">🚫</span>
+                                        <span>This message was deleted</span>
+                                      </p>
+                                      <span
+                                        style={{
+                                          color: isMe
+                                            ? "var(--chat-bubble-me-muted)"
+                                            : "var(--chat-bubble-them-muted)",
+                                        }}
+                                        className="ml-auto text-[10px]"
+                                      >
+                                        {msg.time}
+                                      </span>
+                                    </div>
+                                  ) : msg.attachmentType === "audio" &&
+                                    msg.attachmentUrl ? (
+                                    <div>
+                                      <VoiceMessagePlayer
+                                        src={msg.attachmentUrl}
+                                        durationSeconds={msg.attachmentDuration}
+                                        isMe={isMe}
+                                      />
+                                      <div
+                                        style={{
+                                          color: isMe
+                                            ? "var(--chat-bubble-me-muted)"
+                                            : "var(--chat-bubble-them-muted)",
+                                        }}
+                                        className="mt-1 flex items-center justify-end gap-1.5 text-[10px]"
+                                      >
+                                        <span>{msg.time}</span>
+                                        {isMe && (
+                                          <span
+                                            className={`font-bold ${msg.read
+                                              ? "text-white"
+                                              : "opacity-80"
+                                              }`}
+                                          >
+                                            {msg.id.startsWith("temp_")
+                                              ? "…"
+                                              : msg.read
+                                                ? "✓✓"
+                                                : "✓"}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-0.5">
+                                      <p className="whitespace-pre-wrap">{msg.text}</p>
+                                      <span
+                                        style={{
+                                          color: isMe
+                                            ? "var(--chat-bubble-me-muted)"
+                                            : "var(--chat-bubble-them-muted)",
+                                        }}
+                                        className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] leading-none"
+                                      >
+                                        {msg.edited && (
+                                          <span className="italic opacity-85">
+                                            Edited
+                                          </span>
+                                        )}
+                                        <span>{msg.time}</span>
+                                        {isMe && (
+                                          <span
+                                            className={`font-bold ${msg.read
+                                              ? "text-white"
+                                              : "opacity-75"
+                                              }`}
+                                          >
+                                            {msg.id.startsWith("temp_")
+                                              ? "…"
+                                              : msg.read
+                                                ? "✓✓"
+                                                : "✓"}
+                                          </span>
+                                        )}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
                               )}
-                              {isMe && !isDeleted && (
-                                <span
-                                  className={`font-bold ${
-                                    msg.read ? "text-[var(--chat-accent-soft)]" : ""
-                                  }`}
+
+                              {!isDeleted && msg.reactions.length > 0 && (
+                                <div
+                                  className={`mt-1 flex flex-wrap gap-1 ${isMe ? "justify-end" : "justify-start"
+                                    }`}
                                 >
-                                  {msg.id.startsWith("temp_")
-                                    ? "…"
-                                    : msg.read
-                                      ? "✓✓"
-                                      : "✓"}
-                                </span>
+                                  {msg.reactions.map((r) => (
+                                    <button
+                                      key={r.emoji}
+                                      type="button"
+                                      onClick={() =>
+                                        void handleToggleReaction(msg.id, r.emoji)
+                                      }
+                                      className={`rounded-full border px-2 py-0.5 text-xs backdrop-blur-md transition hover:scale-105 ${r.reactedByMe
+                                        ? "border-[var(--chat-accent-soft)] bg-[var(--chat-surface-strong)] text-[var(--chat-text)]"
+                                        : "border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text)]"
+                                        }`}
+                                    >
+                                      {r.emoji} {r.count > 1 ? r.count : ""}
+                                    </button>
+                                  ))}
+                                </div>
                               )}
                             </div>
-                          </div>
 
-                          {!isDeleted && msg.reactions.length > 0 && (
-                            <div
-                              className={`mt-1 flex flex-wrap gap-1 ${
-                                isMe ? "justify-end" : "justify-start"
-                              }`}
-                            >
-                              {msg.reactions.map((r) => (
+                            {!isMe && !msg.id.startsWith("temp_") && (
+                              <div className="hidden items-center gap-1 opacity-0 transition group-hover:opacity-100 sm:flex">
+                                {!isDeleted && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setReplyTo(msg)}
+                                      title="Reply"
+                                      className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                                    >
+                                      <svg
+                                        aria-hidden="true"
+                                        viewBox="0 0 24 24"
+                                        className="h-3.5 w-3.5"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                      >
+                                        <polyline points="9 17 4 12 9 7" />
+                                        <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+                                      </svg>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setReactingMsgId(
+                                          reactingMsgId === msg.id ? null : msg.id
+                                        )
+                                      }
+                                      title="React"
+                                      className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                                    >
+                                      <svg
+                                        aria-hidden="true"
+                                        viewBox="0 0 24 24"
+                                        className="h-3.5 w-3.5"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                      >
+                                        <circle cx="12" cy="12" r="10" />
+                                        <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+                                        <line x1="9" y1="9" x2="9.01" y2="9" />
+                                        <line x1="15" y1="9" x2="15.01" y2="9" />
+                                      </svg>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handlePin(msg.id)}
+                                      title="Pin"
+                                      className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                                    >
+                                      <svg
+                                        aria-hidden="true"
+                                        viewBox="0 0 24 24"
+                                        className="h-3.5 w-3.5"
+                                        fill="currentColor"
+                                      >
+                                        <path d="M16 3H8v2l2 2v5l-2 2v2h3v5l1 1 1-1v-5h3v-2l-2-2V7l2-2V3z" />
+                                      </svg>
+                                    </button>
+                                  </>
+                                )}
                                 <button
-                                  key={r.emoji}
                                   type="button"
-                                  onClick={() =>
-                                    void handleToggleReaction(msg.id, r.emoji)
-                                  }
-                                  className={`rounded-full border px-2 py-0.5 text-xs backdrop-blur-md transition hover:scale-105 ${
-                                    r.reactedByMe
-                                      ? "border-[var(--chat-accent-soft)] bg-[var(--chat-surface-strong)] text-[var(--chat-text)]"
-                                      : "border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text)]"
-                                  }`}
-                                >
-                                  {r.emoji} {r.count > 1 ? r.count : ""}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {!isMe && !msg.id.startsWith("temp_") && (
-                          <div className="hidden items-center gap-1 opacity-0 transition group-hover:opacity-100 sm:flex">
-                            {!isDeleted && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setReplyTo(msg)}
-                                  title="Reply"
-                                  className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                                  onClick={() => {
+                                    setActionMsgId(null);
+                                    setDeleteTargetMsg(msg);
+                                  }}
+                                  title="Delete for me"
+                                  className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[#E5484D] backdrop-blur-md hover:bg-red-500/15"
                                 >
                                   <svg
                                     aria-hidden="true"
@@ -3119,208 +3601,435 @@ export function ChatWorkspace({
                                     fill="none"
                                     stroke="currentColor"
                                     strokeWidth="2"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
                                   >
-                                    <polyline points="9 17 4 12 9 7" />
-                                    <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+                                    <polyline points="3 6 5 6 21 6" />
+                                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                                    <path d="M10 11v6" />
+                                    <path d="M14 11v6" />
                                   </svg>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setReactingMsgId(
-                                      reactingMsgId === msg.id ? null : msg.id
-                                    )
-                                  }
-                                  title="React"
-                                  className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-                                >
-                                  <svg
-                                    aria-hidden="true"
-                                    viewBox="0 0 24 24"
-                                    className="h-3.5 w-3.5"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="2"
-                                  >
-                                    <circle cx="12" cy="12" r="10" />
-                                    <path d="M8 14s1.5 2 4 2 4-2 4-2" />
-                                    <line x1="9" y1="9" x2="9.01" y2="9" />
-                                    <line x1="15" y1="9" x2="15.01" y2="9" />
-                                  </svg>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handlePin(msg.id)}
-                                  title="Pin"
-                                  className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-                                >
-                                  <svg
-                                    aria-hidden="true"
-                                    viewBox="0 0 24 24"
-                                    className="h-3.5 w-3.5"
-                                    fill="currentColor"
-                                  >
-                                    <path d="M16 3H8v2l2 2v5l-2 2v2h3v5l1 1 1-1v-5h3v-2l-2-2V7l2-2V3z" />
-                                  </svg>
-                                </button>
-                              </>
+                              </div>
                             )}
+                          </div>
+                        );
+                      })
+                    )}
+
+                    {isThreadPeerTyping && (
+                      <div className="flex items-end justify-start gap-2">
+                        <div
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${activeThread.avatarBg} text-[10px] font-bold text-[#232234]`}
+                        >
+                          {activeThread.initials}
+                        </div>
+                        <div
+                          style={{
+                            background: "var(--chat-bubble-them-bg)",
+                            color: "var(--chat-bubble-them-text)",
+                          }}
+                          className="flex items-center gap-2 rounded-2xl rounded-bl-sm border border-[var(--chat-border)] px-3.5 py-2.5 shadow-sm backdrop-blur-md"
+                        >
+                          <span className="flex items-center gap-1">
+                            <span
+                              className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--chat-accent-soft)]"
+                              style={{ animationDelay: "0ms" }}
+                            />
+                            <span
+                              className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--chat-accent-soft)]"
+                              style={{ animationDelay: "150ms" }}
+                            />
+                            <span
+                              className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--chat-accent-soft)]"
+                              style={{ animationDelay: "300ms" }}
+                            />
+                          </span>
+                          <span className="text-[11px] font-medium text-[var(--chat-text-muted)]">
+                            typing...
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                  </div>
+                  <div ref={messagesEndRef} />
+                </div>
+
+                {/* Bottom Composer directly beneath messages */}
+                <div className="relative z-20 shrink-0 px-3 pt-0 pb-3 sm:px-5">
+                  {sendError && (
+                    <div className="mb-2 flex w-full items-center justify-between rounded-xl border border-red-400/20 bg-red-950/70 px-3 py-1.5 text-xs text-red-200">
+                      <span>{sendError}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSendError(null)}
+                        className="font-bold hover:underline"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  )}
+
+                  {editingMessage && (
+                    <div className="mb-2 flex w-full items-center justify-between rounded-2xl border border-[var(--chat-accent-soft)] bg-[var(--chat-surface)] px-4 py-2 text-xs backdrop-blur-md">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[var(--chat-accent-soft)]">
+                          Editing message
+                        </p>
+                        <p className="truncate text-[var(--chat-text-muted)]">
+                          {editingMessage.text}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={cancelEditMessage}
+                        aria-label="Cancel editing"
+                        className="ml-3 font-bold text-[var(--chat-text-muted)] hover:text-[var(--chat-text)]"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  )}
+
+                  {replyTo && (
+                    <div className="mb-2 flex w-full items-center justify-between rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] px-4 py-2 text-xs backdrop-blur-md">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[var(--chat-accent-soft)]">
+                          Replying to {replyTo.senderName}
+                        </p>
+                        <p className="truncate text-[var(--chat-text-muted)]">
+                          {replyTo.text}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setReplyTo(null)}
+                        className="ml-3 font-bold text-[var(--chat-text-muted)] hover:text-[var(--chat-text)]"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  )}
+
+                  {isActiveBlocked ? (
+                    <div className="flex w-full items-center justify-between rounded-full border border-red-400/35 bg-red-500/15 px-4 py-2.5 text-xs text-[var(--chat-text)] backdrop-blur-md">
+                      <span>
+                        You blocked {activeThread.name}. Unblock to send messages.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBlockedThreadIds((prev) => {
+                            const next = new Set(prev);
+                            next.delete(activeThread.id);
+                            return next;
+                          });
+                        }}
+                        className="ml-3 rounded-full bg-[var(--chat-pill-bg)] px-3 py-1 font-bold text-[var(--chat-pill-text)] hover:opacity-90"
+                      >
+                        Unblock
+                      </button>
+                    </div>
+                  ) : voiceStatus !== "idle" ? (
+                    <div className="flex w-full items-center gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] px-3.5 py-2 backdrop-blur-md">
+                        <button
+                          type="button"
+                          onClick={discardVoiceRecording}
+                          aria-label="Discard voice message"
+                          title="Discard"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-500/15 text-[#E5484D] transition hover:bg-red-500/25"
+                        >
+                          <svg
+                            aria-hidden="true"
+                            viewBox="0 0 24 24"
+                            className="h-4 w-4"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <polyline points="3 6 5 6 21 6" />
+                            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                            <path d="M10 11v6" />
+                            <path d="M14 11v6" />
+                          </svg>
+                        </button>
+
+                        {voiceStatus === "recording" ? (
+                          <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#E5484D]" />
+                              <span className="text-xs font-bold text-[var(--chat-text)]">
+                                Recording {formatAudioClock(voiceSeconds)}
+                              </span>
+                            </div>
                             <button
                               type="button"
-                              onClick={() => {
-                                setActionMsgId(null);
-                                setDeleteTargetMsg(msg);
-                              }}
-                              title="Delete for me"
-                              className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[#E5484D] backdrop-blur-md hover:bg-red-500/15"
+                              onClick={() => stopVoiceRecording(false)}
+                              className="rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface-strong)] px-2.5 py-1 text-[11px] font-semibold text-[var(--chat-text)] hover:bg-[var(--chat-surface-hover)]"
                             >
-                              <svg
-                                aria-hidden="true"
-                                viewBox="0 0 24 24"
-                                className="h-3.5 w-3.5"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              >
-                                <polyline points="3 6 5 6 21 6" />
-                                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                                <path d="M10 11v6" />
-                                <path d="M14 11v6" />
-                              </svg>
+                              Preview
                             </button>
+                          </div>
+                        ) : (
+                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                            {voicePreviewUrl && (
+                              <audio
+                                src={voicePreviewUrl}
+                                controls
+                                className="h-8 min-w-0 flex-1"
+                              />
+                            )}
                           </div>
                         )}
                       </div>
-                    );
-                  })
-                )}
 
-                {isThreadPeerTyping && (
-                  <div className="flex items-end justify-start gap-2">
-                    <div
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${activeThread.avatarBg} text-[10px] font-bold text-white`}
-                    >
-                      {activeThread.initials}
+                      <button
+                        type="button"
+                        disabled={sending}
+                        onClick={() => stopVoiceRecording(true)}
+                        aria-label="Send voice message"
+                        title="Send Voice Message"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white shadow-lg transition hover:bg-[var(--chat-accent-hover)] active:scale-95 disabled:opacity-60"
+                      >
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 24 24"
+                          className="h-5 w-5 translate-x-0.5"
+                          fill="currentColor"
+                        >
+                          <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+                        </svg>
+                      </button>
                     </div>
-                    <div
-                      style={{
-                        background: "var(--chat-bubble-them-bg)",
-                        color: "var(--chat-bubble-them-text)",
-                      }}
-                      className="flex items-center gap-2 rounded-2xl rounded-bl-sm border border-[var(--chat-border)] px-3.5 py-2.5 shadow-sm backdrop-blur-md"
+                  ) : (
+                    <form
+                      onSubmit={handleSendMessage}
+                      className="relative flex w-full items-center gap-2.5"
                     >
-                      <span className="flex items-center gap-1">
-                        <span
-                          className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--chat-accent-soft)]"
-                          style={{ animationDelay: "0ms" }}
-                        />
-                        <span
-                          className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--chat-accent-soft)]"
-                          style={{ animationDelay: "150ms" }}
-                        />
-                        <span
-                          className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--chat-accent-soft)]"
-                          style={{ animationDelay: "300ms" }}
-                        />
-                      </span>
-                      <span className="text-[11px] font-medium text-[var(--chat-text-muted)]">
-                        typing...
-                      </span>
-                    </div>
-                  </div>
-                )}
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt,.zip"
+                        className="hidden"
+                        onChange={(e) => {
+                          const selected = e.target.files?.[0] ?? null;
+                          if (selected) {
+                            setPendingMediaFile(selected);
+                          }
+                          e.target.value = "";
+                        }}
+                      />
 
-                <div ref={messagesEndRef} />
+                      {emojiMenuOpen && (
+                        <EmojiPickerPopover
+                          onSelectEmoji={(emoji) =>
+                            handleDraftChange(`${draft}${emoji}`)
+                          }
+                          onClose={() => setEmojiMenuOpen(false)}
+                        />
+                      )}
+
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-[var(--chat-border)] bg-[var(--chat-panel-bg,var(--chat-surface))] py-1.5 pr-1.5 pl-3 shadow-[0_8px_24px_rgba(35,34,52,0.10)] focus-within:ring-2 focus-within:ring-[var(--chat-accent)]/25">
+                        <button
+                          type="button"
+                          onClick={() => setEmojiMenuOpen((prev) => !prev)}
+                          aria-label="Insert emoji"
+                          title="Emojis"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                        >
+                          <svg
+                            aria-hidden="true"
+                            viewBox="0 0 24 24"
+                            className="h-5 w-5"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <circle cx="12" cy="12" r="10" />
+                            <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+                            <line x1="9" y1="9" x2="9.01" y2="9" />
+                            <line x1="15" y1="9" x2="15.01" y2="9" />
+                          </svg>
+                        </button>
+
+                        <input
+                          ref={messageInputRef}
+                          type="text"
+                          value={draft}
+                          onChange={(e) => handleDraftChange(e.target.value)}
+                          onBlur={() => emitTyping(false)}
+                          placeholder={
+                            editingMessage ? "Edit your message..." : "Type a message..."
+                          }
+                          className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-[var(--chat-text)] outline-none placeholder:text-[var(--chat-text-faint)]"
+                        />
+
+                        <button
+                          type="button"
+                          disabled={sending}
+                          onClick={() => fileInputRef.current?.click()}
+                          aria-label="Send media or file"
+                          title="Send Photo, Video, or File"
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-50"
+                        >
+                          <svg
+                            aria-hidden="true"
+                            viewBox="0 0 24 24"
+                            className="h-4.5 w-4.5"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                          </svg>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={sending}
+                          onClick={() => setCameraOpen(true)}
+                          aria-label="Open camera to take photo"
+                          title="Take Photo with Camera"
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-50"
+                        >
+                          <svg
+                            aria-hidden="true"
+                            viewBox="0 0 24 24"
+                            className="h-4.5 w-4.5"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                            <circle cx="12" cy="13" r="4" />
+                          </svg>
+                        </button>
+
+                        {draft.trim() ? (
+                          <button
+                            type="submit"
+                            disabled={sending}
+                            aria-label="Send message"
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white shadow-sm transition hover:bg-[var(--chat-accent-hover)] active:scale-95 disabled:opacity-60"
+                          >
+                            <svg
+                              aria-hidden="true"
+                              viewBox="0 0 24 24"
+                              className="h-4.5 w-4.5 translate-x-0.5"
+                              fill="currentColor"
+                            >
+                              <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+                            </svg>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={sending}
+                            onClick={() => void startVoiceRecording()}
+                            aria-label="Record voice message"
+                            title="Record Voice Message"
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white shadow-sm transition hover:bg-[var(--chat-accent-hover)] active:scale-95 disabled:opacity-60"
+                          >
+                            <svg
+                              aria-hidden="true"
+                              viewBox="0 0 24 24"
+                              className="h-4.5 w-4.5"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                              <line x1="12" y1="19" x2="12" y2="22" />
+                            </svg>
+                          </button>
+                        )}
+                      </div>
+                    </form>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="relative z-10 flex flex-1 items-center justify-center text-sm text-[var(--chat-text-muted)]">
+                Select a conversation to start chatting
               </div>
-            </div>
+            )}
+          </section>
 
-            {/* Bottom Frosted Composer + Separate Circular + / Send Button (Same on Desktop & Mobile!) */}
-            <div className="relative z-20 shrink-0 px-3 py-3 sm:px-5">
-              {sendError && (
-                <div className="mb-2 flex w-full items-center justify-between rounded-xl border border-red-400/20 bg-red-950/70 px-3 py-1.5 text-xs text-red-200">
-                  <span>{sendError}</span>
-                  <button
-                    type="button"
-                    onClick={() => setSendError(null)}
-                    className="font-bold hover:underline"
-                  >
-                    ✕
-                  </button>
-                </div>
-              )}
+          {/* 4. Desktop Screen 3 Right Panel (Profile / Contact Info) */}
+          {showDesktopProfile && (
+            <aside className="hidden h-full w-[300px] shrink-0 overflow-hidden shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:block md:rounded-[26px] xl:w-[330px]">
+              <ChatProfilePanel
+                {...profileProps}
+                onBack={() => setShowDesktopProfile(false)}
+              />
+            </aside>
+          )}
+        </>
+      )}
 
-              {editingMessage && (
-                <div className="mb-2 flex w-full items-center justify-between rounded-2xl border border-[var(--chat-accent-soft)] bg-[var(--chat-surface)] px-4 py-2 text-xs backdrop-blur-md">
-                  <div className="min-w-0">
-                    <p className="font-bold text-[var(--chat-accent-soft)]">
-                      Editing message
-                    </p>
-                    <p className="truncate text-[var(--chat-text-muted)]">
-                      {editingMessage.text}
-                    </p>
-                  </div>
+      {/* Mobile Floating Pill Dock (shared across Chats, People, Calls, Status, Settings) */}
+      {!mobileShowChat &&
+        !showMobileProfileScreen &&
+        !(navSection === "people" && showMobileAddContact) &&
+        !(navSection === "settings" && showMobileSettingsDetail) &&
+        !(navSection === "calls" && showMobileCallsDetail) &&
+        !(navSection === "updates" && showMobileStatusViewer) && (
+          <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex items-center justify-center gap-2.5 px-3 md:hidden">
+            <nav className="pointer-events-auto flex max-w-[320px] flex-1 items-center justify-between rounded-full border border-[var(--chat-border)] bg-[var(--chat-dock-bg)] px-1.5 py-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.28)] backdrop-blur-xl">
+              {(
+                [
+                  { id: "chats", label: "Chats" },
+                  { id: "people", label: "People" },
+                  { id: "calls", label: "Call" },
+                  { id: "updates", label: "Status" },
+                  { id: "profile", label: "Profile" },
+                ] as const
+              ).map((item) => {
+                const active = navSection === item.id;
+                return (
                   <button
-                    type="button"
-                    onClick={cancelEditMessage}
-                    aria-label="Cancel editing"
-                    className="ml-3 font-bold text-[var(--chat-text-muted)] hover:text-[var(--chat-text)]"
-                  >
-                    ✕
-                  </button>
-                </div>
-              )}
-
-              {replyTo && (
-                <div className="mb-2 flex w-full items-center justify-between rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] px-4 py-2 text-xs backdrop-blur-md">
-                  <div className="min-w-0">
-                    <p className="font-bold text-[var(--chat-accent-soft)]">
-                      Replying to {replyTo.senderName}
-                    </p>
-                    <p className="truncate text-[var(--chat-text-muted)]">
-                      {replyTo.text}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setReplyTo(null)}
-                    className="ml-3 font-bold text-[var(--chat-text-muted)] hover:text-[var(--chat-text)]"
-                  >
-                    ✕
-                  </button>
-                </div>
-              )}
-
-              {isActiveBlocked ? (
-                <div className="flex w-full items-center justify-between rounded-full border border-red-400/35 bg-red-500/15 px-4 py-2.5 text-xs text-[var(--chat-text)] backdrop-blur-md">
-                  <span>
-                    You blocked {activeThread.name}. Unblock to send messages.
-                  </span>
-                  <button
+                    key={item.id}
                     type="button"
                     onClick={() => {
-                      setBlockedThreadIds((prev) => {
-                        const next = new Set(prev);
-                        next.delete(activeThread.id);
-                        return next;
-                      });
+                      setMobileProfileTarget(null);
+                      setShowMobileAddContact(false);
+                      setShowMobileCallsDetail(false);
+                      setShowMobileStatusViewer(false);
+                      setNavSection(item.id);
                     }}
-                    className="ml-3 rounded-full bg-[var(--chat-pill-bg)] px-3 py-1 font-bold text-[var(--chat-pill-text)] hover:opacity-90"
+                    className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full px-2.5 py-1.5 text-[10px] font-semibold transition ${active
+                      ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)]"
+                      : "text-[var(--chat-text-muted)] hover:text-[var(--chat-text)]"
+                      }`}
                   >
-                    Unblock
-                  </button>
-                </div>
-              ) : voiceStatus !== "idle" ? (
-                <div className="flex w-full items-center gap-2.5">
-                  <div className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] px-3.5 py-2 backdrop-blur-md">
-                    <button
-                      type="button"
-                      onClick={discardVoiceRecording}
-                      aria-label="Discard voice message"
-                      title="Discard"
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-500/15 text-[#E5484D] transition hover:bg-red-500/25"
-                    >
+                    {item.id === "chats" && (
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        className="h-4 w-4"
+                        fill={active ? "currentColor" : "none"}
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                      </svg>
+                    )}
+                    {item.id === "people" && (
                       <svg
                         aria-hidden="true"
                         viewBox="0 0 24 24"
@@ -3331,232 +4040,126 @@ export function ChatWorkspace({
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       >
-                        <polyline points="3 6 5 6 21 6" />
-                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                        <path d="M10 11v6" />
-                        <path d="M14 11v6" />
+                        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                        <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
                       </svg>
-                    </button>
-
-                    {voiceStatus === "recording" ? (
-                      <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#E5484D]" />
-                          <span className="text-xs font-bold text-[var(--chat-text)]">
-                            Recording {formatAudioClock(voiceSeconds)}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => stopVoiceRecording(false)}
-                          className="rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface-strong)] px-2.5 py-1 text-[11px] font-semibold text-[var(--chat-text)] hover:bg-[var(--chat-surface-hover)]"
-                        >
-                          Preview
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
-                        {voicePreviewUrl && (
-                          <audio
-                            src={voicePreviewUrl}
-                            controls
-                            className="h-8 min-w-0 flex-1"
-                          />
-                        )}
-                      </div>
                     )}
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => stopVoiceRecording(true)}
-                    aria-label="Send voice message"
-                    title="Send Voice Message"
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white shadow-lg transition hover:bg-[var(--chat-accent-hover)] active:scale-95 disabled:opacity-60"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-5 w-5 translate-x-0.5"
-                      fill="currentColor"
-                    >
-                      <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-                    </svg>
+                    {item.id === "calls" && (
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        className="h-4 w-4"
+                        fill={active ? "currentColor" : "none"}
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
+                      </svg>
+                    )}
+                    {item.id === "updates" && (
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        className="h-4 w-4"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                      </svg>
+                    )}
+                    {item.id === "profile" && (
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        className="h-4 w-4"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <circle cx="12" cy="8" r="4" />
+                        <path d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6" />
+                      </svg>
+                    )}
+                    <span>{item.label}</span>
+                    {item.id === "chats" && totalUnread > 0 && !active && (
+                      <span className="absolute top-1.5 right-2.5 h-2 w-2 rounded-full bg-[#E5484D]" />
+                    )}
                   </button>
-                </div>
-              ) : (
-                <form
-                  onSubmit={handleSendMessage}
-                  className="relative flex w-full items-center gap-2.5"
-                >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt,.zip"
-                  className="hidden"
-                  onChange={(e) => {
-                    const selected = e.target.files?.[0] ?? null;
-                    if (selected) {
-                      setPendingMediaFile(selected);
-                    }
-                    e.target.value = "";
-                  }}
-                />
+                );
+              })}
+            </nav>
 
-                {emojiMenuOpen && (
-                  <EmojiPickerPopover
-                    onSelectEmoji={(emoji) =>
-                      handleDraftChange(`${draft}${emoji}`)
-                    }
-                    onClose={() => setEmojiMenuOpen(false)}
-                  />
-                )}
-
-                <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] px-2.5 py-1.5 backdrop-blur-md focus-within:border-[var(--chat-accent-soft)]">
-                  <button
-                    type="button"
-                    onClick={() => setEmojiMenuOpen((prev) => !prev)}
-                    aria-label="Insert emoji"
-                    title="Emojis"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-5 w-5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <circle cx="12" cy="12" r="10" />
-                      <path d="M8 14s1.5 2 4 2 4-2 4-2" />
-                      <line x1="9" y1="9" x2="9.01" y2="9" />
-                      <line x1="15" y1="9" x2="15.01" y2="9" />
-                    </svg>
-                  </button>
-
-                  <input
-                    ref={messageInputRef}
-                    type="text"
-                    value={draft}
-                    onChange={(e) => handleDraftChange(e.target.value)}
-                    onBlur={() => emitTyping(false)}
-                    placeholder={
-                      editingMessage ? "Edit your message..." : "Type here"
-                    }
-                    className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-[var(--chat-text)] outline-none placeholder:text-[var(--chat-text-faint)]"
-                  />
-
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => fileInputRef.current?.click()}
-                    aria-label="Send media or file"
-                    title="Send Photo, Video, or File"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)] disabled:opacity-50"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-5 w-5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-                    </svg>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => setCameraOpen(true)}
-                    aria-label="Open camera to take photo"
-                    title="Take Photo with Camera"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)] disabled:opacity-50"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-5 w-5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                      <circle cx="12" cy="13" r="4" />
-                    </svg>
-                  </button>
-                </div>
-
-                {draft.trim() ? (
-                  <button
-                    type="submit"
-                    disabled={sending}
-                    aria-label="Send message"
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white shadow-lg transition hover:bg-[var(--chat-accent-hover)] active:scale-95 disabled:opacity-60"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-5 w-5 translate-x-0.5"
-                      fill="currentColor"
-                    >
-                      <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-                    </svg>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => void startVoiceRecording()}
-                    aria-label="Record voice message"
-                    title="Record Voice Message"
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white shadow-lg transition hover:bg-[var(--chat-accent-hover)] active:scale-95 disabled:opacity-60"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-5 w-5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                      <line x1="12" y1="19" x2="12" y2="22" />
-                    </svg>
-                  </button>
-                )}
-              </form>
-              )}
-            </div>
-          </>
-        ) : (
-          <div className="relative z-10 flex flex-1 items-center justify-center text-sm text-[var(--chat-text-muted)]">
-            Select a conversation to start chatting
+            <button
+              type="button"
+              onClick={() => setMobileSaveContactOpen(true)}
+              aria-label="Save contact"
+              className="pointer-events-auto flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-dock-bg)] text-2xl font-light text-[var(--chat-text)] shadow-[0_14px_30px_rgba(0,0,0,0.25)] backdrop-blur-xl transition active:scale-95"
+            >
+              +
+            </button>
           </div>
         )}
-      </section>
 
-      {/* 4. Desktop Screen 3 Right Panel (Profile / Contact Info) */}
-      {showDesktopProfile && (
-        <aside className="hidden h-full w-[300px] shrink-0 border-l border-[var(--chat-border)] md:block xl:w-[330px]">
-          <ChatProfilePanel
-            {...profileProps}
-            onBack={() => setShowDesktopProfile(false)}
-          />
-        </aside>
+      {/* Saved Contact Toast */}
+      {savedContactToast && (
+        <div className="pointer-events-none fixed inset-x-0 top-5 z-50 flex justify-center px-4">
+          <div className="rounded-full border border-[var(--chat-border)] bg-[var(--chat-dock-bg)] px-4 py-2 text-xs font-semibold text-[var(--chat-text)] shadow-lg backdrop-blur-xl">
+            {savedContactToast}
+          </div>
+        </div>
       )}
+
+      {/* Mobile Save Contact Fullscreen Page (+ button next to mobile dock) */}
+      <MobileSaveContactModal
+        open={mobileSaveContactOpen}
+        currentUserId={user.id}
+        appMode={appTheme.mode}
+        onClose={() => setMobileSaveContactOpen(false)}
+        onSaveContact={handleSaveContact}
+      />
+
+      {/* Mobile Floating "Hiee" AI Chatbot Button (above + dock button) */}
+      {!hieeAiOpen &&
+        !mobileSaveContactOpen &&
+        !activeModal &&
+        !lightboxImageUrl &&
+        !mobileShowChat &&
+        !showMobileProfileScreen &&
+        !(navSection === "people" && showMobileAddContact) &&
+        !(navSection === "settings" && showMobileSettingsDetail) &&
+        !(navSection === "calls" && showMobileCallsDetail) &&
+        navSection !== "updates" && (
+          <button
+            type="button"
+            onClick={() => setHieeAiOpen(true)}
+            aria-label="Chat with Hiee AI"
+            title="Hiee AI"
+            className="group fixed right-4 bottom-[84px] z-30 flex h-12 w-12 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-dock-bg)] shadow-[0_14px_30px_rgba(35,34,52,0.22)] ring-1 ring-[var(--chat-accent)]/20 backdrop-blur-xl transition hover:scale-105 active:scale-95 md:hidden"
+          >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-1 rounded-full bg-[var(--chat-surface-strong)]/45"
+            />
+            <HieeAiIcon className="relative h-7.5 w-7.5 transition-transform duration-300 group-hover:scale-105" />
+          </button>
+        )}
+
+      {/* WhatsApp-style "Hiee" AI Chatbot Conversation View */}
+      <HieeAiChat
+        open={hieeAiOpen}
+        userId={user.id}
+        userName={user.name}
+        onClose={() => setHieeAiOpen(false)}
+      />
 
       {/* Edit Note Modal */}
       {editingNote && (
@@ -3569,7 +4172,7 @@ export function ChatWorkspace({
               Update Your Note
             </h3>
             <p className="mt-0.5 text-xs text-[var(--chat-text-muted)]">
-              Saved to your H!. profile status
+              Saved to your Hiee! profile status
             </p>
             <input
               type="text"
@@ -3608,7 +4211,7 @@ export function ChatWorkspace({
                   New Message
                 </h3>
                 <p className="mt-0.5 text-xs text-[var(--chat-text-muted)]">
-                  Select any registered H!. user or search by @username
+                  Select any Hiee! user or search by @username, phone number, or email
                 </p>
               </div>
               <button
@@ -3639,7 +4242,7 @@ export function ChatWorkspace({
                 type="text"
                 value={newChatQuery}
                 onChange={(e) => setNewChatQuery(e.target.value)}
-                placeholder="@username or email"
+                placeholder="@username, phone number or email"
                 className="min-w-0 flex-1 rounded-xl border border-[var(--chat-border)] bg-[var(--chat-input-bg)] px-3.5 py-2 text-sm text-[var(--chat-text)] outline-none placeholder:text-[var(--chat-text-faint)] focus:border-[var(--chat-accent-soft)]"
               />
               <button
@@ -3679,6 +4282,10 @@ export function ChatWorkspace({
                       </p>
                       <p className="truncate text-xs text-[var(--chat-accent-soft)]">
                         {person.username ? `@${person.username}` : person.email}
+                        {person.phoneNumber ? ` · ${person.phoneNumber}` : ""}
+                      </p>
+                      <p className="truncate font-mono text-[10px] text-[var(--chat-text-faint)]">
+                        ID: {person.id}
                       </p>
                     </div>
                   </button>
@@ -3759,6 +4366,90 @@ export function ChatWorkspace({
           </div>
         </div>
       )}
+
+      {/* Unified Theme Customizer Modal */}
+      {activeModal === "theme" && (
+        <ChatThemeModal
+          open
+          appThemeId={appThemeId}
+          onSelectTheme={handleSelectAppTheme}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* WhatsApp-style Profile Photo Menu / Camera / Crop-Rotate Editor */}
+      <ProfilePhotoModal
+        open={profilePhotoOpen}
+        userName={user.name}
+        initials={user.name.slice(0, 2).toUpperCase()}
+        currentAvatarUrl={user.avatarUrl ?? null}
+        onClose={() => setProfilePhotoOpen(false)}
+        onAvatarChanged={(nextUrl) => {
+          setUser((prev) => ({ ...prev, avatarUrl: nextUrl }));
+          try {
+            if (nextUrl) {
+              window.localStorage.setItem(`hi_user_avatar_${user.id}`, nextUrl);
+            } else {
+              window.localStorage.removeItem(`hi_user_avatar_${user.id}`);
+            }
+          } catch {
+            // Ignore storage write errors.
+          }
+        }}
+      />
+
+      {/* Unified Settings / Profile / Switch Account Modal */}
+      {(activeModal === "settings" ||
+        activeModal === "profile" ||
+        activeModal === "switch") && (
+          <ChatSettingsModal
+            key={activeModal}
+            open
+            initialTab={
+              (activeModal === "profile"
+                ? "profile"
+                : activeModal === "switch"
+                  ? "account"
+                  : "general") as SettingsTab
+            }
+            user={user}
+            onUserUpdated={setUser}
+            onOpenProfilePhoto={() => setProfilePhotoOpen(true)}
+            statusNote={myNote}
+            onStatusNoteUpdated={setMyNote}
+            appThemeId={appThemeId}
+            onOpenThemes={() => setNavSection("theme")}
+            onQuickThemeMode={(mode) =>
+              handleSelectAppTheme(
+                mode === "dark" ? "hiee-midnight" : "hiee-daylight"
+              )
+            }
+            soundEnabled={soundEnabled}
+            onToggleSound={() => setSoundEnabled((prev) => !prev)}
+            mediaVisible={mediaVisible}
+            onToggleMediaVisible={() => setMediaVisible((prev) => !prev)}
+            onMarkAllRead={handleMarkAllRead}
+            threads={threads}
+            mutedThreadIds={mutedThreadIds}
+            onUnmuteThread={(id) =>
+              setMutedThreadIds((prev) => {
+                const next = new Set(prev);
+                next.delete(id);
+                return next;
+              })
+            }
+            blockedThreadIds={blockedThreadIds}
+            onUnblockThread={(id) =>
+              setBlockedThreadIds((prev) => {
+                const next = new Set(prev);
+                next.delete(id);
+                return next;
+              })
+            }
+            bookmarkedCount={bookmarkedMessageIds.size}
+            onClose={() => setActiveModal(null)}
+          />
+        )}
 
       {/* Fullscreen Photo Lightbox */}
       {lightboxImageUrl && (

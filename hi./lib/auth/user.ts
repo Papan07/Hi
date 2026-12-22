@@ -44,6 +44,44 @@ export async function findUserByIdentifier(identifier: string) {
 }
 
 /**
+ * Finds a user by exact or normalized phone number digits (e.g. `+91 98765 43210` or `9876543210`).
+ */
+export async function findUserByPhoneNumber(phone: string) {
+  const trimmed = phone.trim();
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length < 7) {
+    return null;
+  }
+
+  const exact = await prisma.user.findFirst({
+    where: {
+      OR: [{ phoneNumber: trimmed }, { phoneNumber: digits }],
+    },
+    select: USER_PUBLIC_SELECT,
+  });
+  if (exact) return exact;
+
+  const lastDigits = digits.slice(-10);
+  const candidates = await prisma.user.findMany({
+    where: {
+      phoneNumber: { contains: digits.slice(-4) },
+    },
+    select: USER_PUBLIC_SELECT,
+    take: 50,
+  });
+
+  return (
+    candidates.find((u) => {
+      const uDigits = u.phoneNumber.replace(/\D/g, "");
+      return (
+        uDigits === digits ||
+        (lastDigits.length >= 7 && uDigits.endsWith(lastDigits))
+      );
+    }) ?? null
+  );
+}
+
+/**
  * Masks an email address for UI hints (e.g. `pa***@gmail.com`).
  */
 export function maskEmail(email: string): string {

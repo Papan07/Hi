@@ -19,6 +19,8 @@ interface ChatTopMenuProps {
   onSelectAppTheme?: (themeId: string) => void;
   externalModal?: "profile" | "switch" | "theme" | null;
   onClearExternalModal?: () => void;
+  onOpenModal?: (modal: "profile" | "settings" | "switch" | "theme") => void;
+  menuDirection?: "down" | "up";
   triggerClassName?: string;
 }
 
@@ -32,6 +34,8 @@ export function ChatTopMenu({
   onSelectAppTheme,
   externalModal = null,
   onClearExternalModal,
+  onOpenModal,
+  menuDirection = "down",
   triggerClassName = "h-10 w-10 border border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)]",
 }: ChatTopMenuProps) {
   const router = useRouter();
@@ -52,7 +56,7 @@ export function ChatTopMenu({
   const [profileNotice, setProfileNotice] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  const effectiveModal = externalModal ?? activeModal;
+  const effectiveModal = onOpenModal ? null : (externalModal ?? activeModal);
 
   useEffect(() => {
     function handleOutsideClick(event: MouseEvent) {
@@ -67,22 +71,43 @@ export function ChatTopMenu({
   }, [menuOpen]);
 
   function openProfileModal() {
+    setMenuOpen(false);
+    if (onOpenModal) {
+      onOpenModal("profile");
+      return;
+    }
     setName(user.name);
     setUsername(user.username ?? "");
     setNumber(user.phoneNumber);
     setProfileError(null);
     setProfileNotice(null);
-    setMenuOpen(false);
     setActiveModal("profile");
+  }
+
+  function openSettingsModal() {
+    setMenuOpen(false);
+    if (onOpenModal) {
+      onOpenModal("settings");
+      return;
+    }
+    openProfileModal();
   }
 
   function openSwitchModal() {
     setMenuOpen(false);
+    if (onOpenModal) {
+      onOpenModal("switch");
+      return;
+    }
     setActiveModal("switch");
   }
 
   function openThemeModal() {
     setMenuOpen(false);
+    if (onOpenModal) {
+      onOpenModal("theme");
+      return;
+    }
     setActiveModal("theme");
   }
 
@@ -158,7 +183,13 @@ export function ChatTopMenu({
         </button>
 
         {menuOpen && (
-          <div className="auth-fade-up absolute top-12 right-0 z-50 w-68 overflow-hidden rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg)] text-[var(--chat-text)] shadow-[0_20px_50px_rgba(0,0,0,0.35)] backdrop-blur-xl">
+          <div
+            className={`auth-fade-up absolute z-50 w-68 overflow-hidden rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg)] text-[var(--chat-text)] shadow-[0_20px_50px_rgba(0,0,0,0.35)] backdrop-blur-xl ${
+              menuDirection === "up"
+                ? "bottom-11 left-0"
+                : "top-12 right-0"
+            }`}
+          >
             <div className="border-b border-[var(--chat-border)] bg-[var(--chat-surface)] px-4 py-3">
               <p className="truncate text-sm font-bold text-[var(--chat-text)]">
                 {user.name}
@@ -191,6 +222,34 @@ export function ChatTopMenu({
                   <path d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6" />
                 </svg>
                 <span className="font-medium">Profile Settings</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openSettingsModal}
+                className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 text-[var(--chat-accent-soft)]"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <line x1="4" y1="21" x2="4" y2="14" />
+                  <line x1="4" y1="10" x2="4" y2="3" />
+                  <line x1="12" y1="21" x2="12" y2="12" />
+                  <line x1="12" y1="8" x2="12" y2="3" />
+                  <line x1="20" y1="21" x2="20" y2="16" />
+                  <line x1="20" y1="12" x2="20" y2="3" />
+                  <line x1="1" y1="14" x2="7" y2="14" />
+                  <line x1="9" y1="8" x2="15" y2="8" />
+                  <line x1="17" y1="16" x2="23" y2="16" />
+                </svg>
+                <span className="font-medium">Settings</span>
               </button>
 
               <button
@@ -348,7 +407,7 @@ export function ChatTopMenu({
                   Profile Settings
                 </h2>
                 <p className="text-xs text-[var(--chat-text-muted)]">
-                  Update your H!. chat identity and contact details
+                  Update your Hiee! chat identity and contact details
                 </p>
               </div>
               <button
@@ -529,7 +588,7 @@ export function ChatTopMenu({
                   Appearance &amp; Themes
                 </h2>
                 <p className="text-xs text-[var(--chat-text-muted)]">
-                  Pick Dark, Light, or a custom color theme for H!.
+                  Pick Dark, Light, or a custom color theme for Hiee!
                 </p>
               </div>
               <button
@@ -546,7 +605,7 @@ export function ChatTopMenu({
             <div className="mb-4 grid grid-cols-2 gap-2 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] p-1.5">
               <button
                 type="button"
-                onClick={() => onSelectAppTheme?.("dark")}
+                onClick={() => onSelectAppTheme?.("hiee-midnight")}
                 className={`flex items-center justify-center gap-2 rounded-xl py-2 text-xs font-bold transition ${
                   currentTheme.mode === "dark"
                     ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)] shadow-sm"
@@ -567,7 +626,7 @@ export function ChatTopMenu({
               </button>
               <button
                 type="button"
-                onClick={() => onSelectAppTheme?.("light")}
+                onClick={() => onSelectAppTheme?.("hiee-daylight")}
                 className={`flex items-center justify-center gap-2 rounded-xl py-2 text-xs font-bold transition ${
                   currentTheme.mode === "light"
                     ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)] shadow-sm"

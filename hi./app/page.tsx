@@ -1,5 +1,16 @@
-import { AuthPageShell } from "@/components/auth-page-shell";
+import { Suspense } from "react";
+import { HomeLanding } from "@/components/home-landing";
+import { getCurrentUser } from "@/lib/auth/session";
+
+async function HomeSessionGate() {
+  const user = await getCurrentUser();
+  return <HomeLanding signedIn={Boolean(user)} />;
+}
 
 export default function Home() {
-  return <AuthPageShell initialMode="login" />;
+  return (
+    <Suspense fallback={<HomeLanding signedIn={false} />}>
+      <HomeSessionGate />
+    </Suspense>
+  );
 }

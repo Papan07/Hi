@@ -260,7 +260,7 @@ export function useWebRtcCall({
       }
 
       if (!isPeerOnline(targetPeer.id)) {
-        setCallError("User is currently offline on H!.");
+        setCallError("User is currently offline on Hiee!.");
         return;
       }
 

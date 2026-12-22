@@ -149,7 +149,7 @@ app.prepare().then(() => {
       if (!peerOnline) {
         socket.emit("webrtc:unavailable", {
           toUserId,
-          reason: "User is currently offline on H!.",
+          reason: "User is currently offline on Hiee!.",
         });
         return;
       }
@@ -225,7 +225,7 @@ app.prepare().then(() => {
     const onListening = () => {
       httpServer.off("error", onError);
       console.log(
-        `> H!. Chat + Socket.IO server listening at http://${hostname}:${currentPort}`
+        `> Hiee! Chat + Socket.IO server listening at http://${hostname}:${currentPort}`
       );
     };
 

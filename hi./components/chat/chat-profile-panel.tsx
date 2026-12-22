@@ -26,13 +26,15 @@ interface ChatProfilePanelProps {
   isLocked: boolean;
   onToggleLock: () => void;
   onOpenEditProfile: () => void;
+  onOpenProfilePhoto?: () => void;
   onMarkAllRead: () => void;
   onBack?: () => void;
   appThemeId: string;
   onSelectAppTheme: (themeId: string) => void;
   profileGlow: string;
-  externalModal: "profile" | "switch" | "theme" | null;
-  onClearExternalModal: () => void;
+  externalModal?: "profile" | "switch" | "theme" | null;
+  onClearExternalModal?: () => void;
+  onOpenModal?: (modal: "profile" | "settings" | "switch" | "theme") => void;
 }
 
 export function ChatProfilePanel({
@@ -57,13 +59,15 @@ export function ChatProfilePanel({
   isLocked,
   onToggleLock,
   onOpenEditProfile,
+  onOpenProfilePhoto,
   onMarkAllRead,
   onBack,
   appThemeId,
   onSelectAppTheme,
   profileGlow,
-  externalModal,
+  externalModal = null,
   onClearExternalModal,
+  onOpenModal,
 }: ChatProfilePanelProps) {
   return (
     <div className="relative flex h-full w-full flex-col overflow-y-auto bg-[var(--chat-bg)] pb-24 text-[var(--chat-text)] md:pb-6">
@@ -113,6 +117,7 @@ export function ChatProfilePanel({
           onSelectAppTheme={onSelectAppTheme}
           externalModal={externalModal}
           onClearExternalModal={onClearExternalModal}
+          onOpenModal={onOpenModal}
           triggerClassName="h-10 w-10 border border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)]"
         />
       </div>
@@ -120,12 +125,69 @@ export function ChatProfilePanel({
       {/* Centered Avatar + Name + Subtitle */}
       <div className="relative z-10 mt-2 flex flex-col items-center px-6 text-center">
         <div className="relative">
-          <div
-            className={`flex h-22 w-22 items-center justify-center rounded-full bg-gradient-to-br ${avatarGradient} text-2xl font-bold text-white ring-4 ring-[var(--chat-border)]`}
-          >
-            {initials}
-          </div>
-          <span className="absolute right-1 bottom-1 h-4 w-4 rounded-full border-2 border-[var(--chat-bg)] bg-[var(--chat-accent-soft)]" />
+          {!isContactView && onOpenProfilePhoto ? (
+            <button
+              type="button"
+              onClick={onOpenProfilePhoto}
+              aria-label="Change, edit, or remove profile photo"
+              title="Change profile photo"
+              className="group relative flex h-22 w-22 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-[#8B2B58] to-[#5A1C46] text-2xl font-bold text-[#FCE6CF] ring-4 ring-[var(--chat-border)] transition hover:opacity-95"
+            >
+              {user.avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={user.avatarUrl}
+                  alt={displayName}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                initials
+              )}
+              <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-xs font-semibold text-white opacity-0 transition group-hover:opacity-100">
+                Change
+              </span>
+            </button>
+          ) : (
+            <div
+              className={`flex h-22 w-22 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br ${avatarGradient} text-2xl font-bold text-[#232234] ring-4 ring-[var(--chat-border)]`}
+            >
+              {!isContactView && user.avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={user.avatarUrl}
+                  alt={displayName}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                initials
+              )}
+            </div>
+          )}
+
+          {!isContactView && onOpenProfilePhoto ? (
+            <button
+              type="button"
+              onClick={onOpenProfilePhoto}
+              aria-label="Edit profile photo"
+              className="absolute -right-0.5 -bottom-0.5 flex h-7 w-7 items-center justify-center rounded-full border-2 border-[var(--chat-bg)] bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)] shadow-sm transition hover:scale-105"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-3.5 w-3.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                <circle cx="12" cy="13" r="4" />
+              </svg>
+            </button>
+          ) : (
+            <span className="absolute right-1 bottom-1 h-4 w-4 rounded-full border-2 border-[var(--chat-bg)] bg-[var(--chat-accent-soft)]" />
+          )}
         </div>
         <h2 className="mt-3 text-xl font-bold tracking-tight text-[var(--chat-text)]">
           {displayName}

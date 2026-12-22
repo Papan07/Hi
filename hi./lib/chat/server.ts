@@ -1,7 +1,10 @@
 import { io } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { AuthFlowError } from "@/lib/auth/otp";
+import { getAvatarGradient, getInitials } from "@/lib/chat/avatar";
 import { emitToUser, isUserOnline } from "@/lib/chat/realtime";
+
+export { getAvatarGradient, getInitials };
 
 export interface MessageReactionSummary {
   emoji: string;
@@ -59,31 +62,8 @@ export interface ChatDirectoryUser {
   name: string;
   username: string | null;
   email: string;
+  phoneNumber: string | null;
   statusNote: string | null;
-}
-
-const AVATAR_GRADIENTS = [
-  "from-[#8B2B58] to-[#5A1C46]",
-  "from-[#D66870] to-[#78244C]",
-  "from-[#E39B4B] to-[#B84457]",
-  "from-[#9E325B] to-[#4A1338]",
-  "from-[#C95957] to-[#78244C]",
-] as const;
-
-export function getAvatarGradient(seed: string): string {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-  }
-  return AVATAR_GRADIENTS[hash % AVATAR_GRADIENTS.length];
-}
-
-export function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  }
-  return name.trim().slice(0, 2).toUpperCase() || "H!";
 }
 
 export function orderedUserPair(idA: string, idB: string): [string, string] {
@@ -239,7 +219,7 @@ export async function ensureSavedMessagesConversation(userId: string) {
       messages: {
         create: {
           senderId: userId,
-          body: "Welcome to H!. Chat! Send a note here or click + to message any registered user.",
+          body: "Welcome to Hiee! Chat! Send a note here or click + to message any registered user.",
           readAt: new Date(),
         },
       },
@@ -374,7 +354,7 @@ export async function listUserConversations(
         ? "from-[#8B2B58] to-[#5A1C46]"
         : getAvatarGradient(peer.id),
       verified: true,
-      statusText: isSelf ? "your private notes" : "active on H!.",
+      statusText: isSelf ? "your private notes" : "active on Hiee!",
       noteText: isSelf ? null : peer.statusNote,
       unreadCount: unreadMap.get(conv.id) ?? 0,
       pinnedMessageId: conv.pinnedMessageId,

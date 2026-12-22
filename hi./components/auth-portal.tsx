@@ -11,6 +11,7 @@ export interface AuthUser {
   name: string;
   email: string;
   phoneNumber: string;
+  avatarUrl?: string | null;
 }
 
 type AuthMode = "login" | "signup" | "reset";
@@ -19,6 +20,7 @@ type AuthStep = "details" | "otp";
 interface AuthPortalProps {
   initialMode?: AuthMode;
   initialUser?: AuthUser | null;
+  onModeChange?: (mode: AuthMode) => void;
 }
 
 function PasswordInput({
@@ -52,12 +54,12 @@ function PasswordInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder ?? "••••••••"}
-        className="w-full rounded-2xl border border-[#E2DCE4] bg-white px-4 py-3 pr-16 text-sm text-[#2D2A32] outline-none transition placeholder:text-[#B9B3BF] focus:border-[#78244C] focus:ring-2 focus:ring-[#78244C]/15 lg:rounded-md lg:px-3.5 lg:py-2.5"
+        className="w-full rounded-xl border border-[#D2D4E8] bg-white px-4 py-3 pr-16 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15"
       />
       <button
         type="button"
         onClick={() => setVisible((prev) => !prev)}
-        className="absolute top-1/2 right-3 -translate-y-1/2 text-xs font-medium text-[#8C8594] transition hover:text-[#5A1C46]"
+        className="absolute top-1/2 right-3 -translate-y-1/2 text-xs font-medium text-[#6B6E8A] transition hover:text-[#433E9E]"
       >
         {visible ? "Hide" : "Show"}
       </button>
@@ -68,6 +70,7 @@ function PasswordInput({
 export function AuthPortal({
   initialMode = "login",
   initialUser = null,
+  onModeChange,
 }: AuthPortalProps) {
   const router = useRouter();
   const [mode, setMode] = useState<AuthMode>(initialMode);
@@ -103,6 +106,7 @@ export function AuthPortal({
 
   function switchMode(nextMode: AuthMode) {
     setMode(nextMode);
+    onModeChange?.(nextMode);
     setStep("details");
     setOtp("");
     setOtpTargetHint(null);
@@ -190,6 +194,7 @@ export function AuthPortal({
           { identifier, otp, newPassword }
         );
         setMode("login");
+        onModeChange?.("login");
         setStep("details");
         setOtp("");
         setOtpTargetHint(null);
@@ -238,6 +243,7 @@ export function AuthPortal({
       await postJson("/api/auth/logout", {});
       setUser(null);
       setMode("login");
+      onModeChange?.("login");
       setStep("details");
       setOtp("");
       setOtpTargetHint(null);
@@ -253,50 +259,50 @@ export function AuthPortal({
 
   if (user) {
     return (
-      <div className="mx-auto w-full max-w-[400px]">
-        <div className="mb-5 flex justify-center lg:mb-6 lg:justify-start">
-          <BrandLogo size="md" />
+      <div className="mx-auto w-full max-w-[380px]">
+        <div className="mb-4 flex justify-center">
+          <BrandLogo size="md" surface="plain" />
         </div>
 
-        <div className="mb-6 flex flex-col items-center justify-between gap-3 text-center lg:flex-row lg:text-left">
+        <div className="mb-5 flex flex-col items-center justify-between gap-2.5 text-center sm:flex-row sm:text-left">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#3B3842]">
+            <h1 className="text-2xl font-bold tracking-tight text-[#231F54]">
               Welcome, {user.name}
             </h1>
-            <p className="mt-1 text-sm text-[#7C7785]">
+            <p className="mt-1 text-sm text-[#55587A]">
               Signed in with password and email OTP
             </p>
           </div>
-          <span className="inline-flex items-center rounded-full bg-[#FCE6CF] px-3 py-1 text-xs font-semibold text-[#5A1C46]">
+          <span className="inline-flex items-center rounded-full bg-[#EEF0FB] px-3 py-1 text-xs font-semibold text-[#231F54]">
             Verified
           </span>
         </div>
 
-        <dl className="space-y-3 rounded-2xl border border-[#EAE4EC] bg-[#FCF9FB] p-4 text-sm lg:rounded-lg">
+        <dl className="space-y-3 rounded-2xl border border-[#DDE0F2] bg-[#F6F7FD] p-4 text-sm">
           <div className="flex items-center justify-between gap-4">
-            <dt className="text-[#857E8D]">Name</dt>
-            <dd className="font-medium text-[#2D2A32]">{user.name}</dd>
+            <dt className="text-[#6B6E8A]">Name</dt>
+            <dd className="font-medium text-[#231F54]">{user.name}</dd>
           </div>
           {user.username && (
             <div className="flex items-center justify-between gap-4">
-              <dt className="text-[#857E8D]">Username</dt>
-              <dd className="font-medium text-[#5A1C46]">@{user.username}</dd>
+              <dt className="text-[#6B6E8A]">Username</dt>
+              <dd className="font-medium text-[#433E9E]">@{user.username}</dd>
             </div>
           )}
           <div className="flex items-center justify-between gap-4">
-            <dt className="text-[#857E8D]">Email</dt>
-            <dd className="font-medium text-[#2D2A32]">{user.email}</dd>
+            <dt className="text-[#6B6E8A]">Email</dt>
+            <dd className="font-medium text-[#231F54]">{user.email}</dd>
           </div>
           <div className="flex items-center justify-between gap-4">
-            <dt className="text-[#857E8D]">Phone</dt>
-            <dd className="font-medium text-[#2D2A32]">{user.phoneNumber}</dd>
+            <dt className="text-[#6B6E8A]">Phone</dt>
+            <dd className="font-medium text-[#231F54]">{user.phoneNumber}</dd>
           </div>
         </dl>
 
         {error && (
           <div
             role="alert"
-            className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 lg:rounded-md"
+            className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
           >
             {error}
           </div>
@@ -305,16 +311,16 @@ export function AuthPortal({
         <div className="mt-6 flex flex-col gap-2.5">
           <Link
             href="/chat"
-            className="w-full rounded-full bg-[#78244C] px-4 py-3 text-center text-sm font-semibold text-white transition hover:bg-[#611B3C] lg:rounded-md lg:py-2.5"
+            className="w-full rounded-full bg-[#433E9E] px-4 py-2.5 text-center text-sm font-semibold text-white transition hover:bg-[#343082]"
           >
-            Open H!. Chat
+            Open Hiee! Chat
           </Link>
 
           <button
             type="button"
             onClick={handleLogout}
             disabled={loading}
-            className="w-full rounded-full bg-[#F5F2F6] px-4 py-3 text-sm font-semibold text-[#5A1C46] transition hover:bg-[#ECE6EE] disabled:cursor-not-allowed disabled:opacity-60 lg:rounded-md lg:py-2.5"
+            className="w-full rounded-full bg-[#EEF0FB] px-4 py-2.5 text-sm font-semibold text-[#231F54] transition hover:bg-[#E1E4F7] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {loading ? "Signing out..." : "Sign out"}
           </button>
@@ -326,13 +332,13 @@ export function AuthPortal({
   const heading =
     step === "otp"
       ? mode === "reset"
-        ? "Reset your Password"
-        : "Verify your Email"
+        ? "Reset your password"
+        : "Verify your email"
       : mode === "login"
-        ? "Login to your Account"
+        ? "Login to your account"
         : mode === "signup"
-          ? "Create your Account"
-          : "Forgot Password";
+          ? "Create your account"
+          : "Forgot password";
 
   const subheading =
     step === "otp"
@@ -340,373 +346,456 @@ export function AuthPortal({
       : mode === "login"
         ? "Jump back into your live chats and messages"
         : mode === "signup"
-          ? "Create your H!. account and start chatting for free"
+          ? "It only takes a minute."
           : "Enter your username or email to receive a password reset OTP";
+
+  const passwordChecks = [
+    { label: "8+ characters", passed: password.length >= 8 },
+    { label: "Uppercase letter (A-Z)", passed: /[A-Z]/.test(password) },
+    { label: "Lowercase letter (a-z)", passed: /[a-z]/.test(password) },
+    { label: "Number added (0-9)", passed: /\d/.test(password) },
+    {
+      label: "Special character (!@#$...)",
+      passed: /[^A-Za-z0-9\s]/.test(password),
+    },
+  ];
+  const passedChecksCount = passwordChecks.filter((item) => item.passed).length;
+  const isPasswordStrong = passedChecksCount === passwordChecks.length;
 
   return (
     <div
       key={`${mode}-${step}`}
-      className="auth-fade-up mx-auto w-full max-w-[400px]"
+      className="auth-fade-up mx-auto my-auto flex w-full flex-col justify-center"
     >
-      <div className="mb-5 hidden lg:mb-6 lg:block">
-        <BrandLogo size="sm" surface="plain" />
-      </div>
-
-      <div className="mb-6 text-center lg:text-left">
-        <h1 className="text-2xl font-bold tracking-tight text-[#2E2B36] sm:text-[26px]">
-          {heading}
-        </h1>
-        <p className="mt-1.5 text-sm text-[#827C8B]">{subheading}</p>
-      </div>
-
-      {error && (
-        <div
-          role="alert"
-          className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 lg:rounded-md"
-        >
-          {error}
+      <div>
+        <div className="mb-5 text-left">
+          <div className="mb-3 flex justify-start">
+            <BrandLogo size="md" surface="plain" />
+          </div>
+          <h1 className="text-[28px] font-extrabold tracking-tight text-[#231F54]">
+            {heading}
+          </h1>
+          <p className="mt-1.5 text-sm text-[#55587A]">{subheading}</p>
         </div>
-      )}
 
-      {notice && (
-        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700 lg:rounded-md">
-          {notice}
-        </div>
-      )}
+        {error && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
+          >
+            {error}
+          </div>
+        )}
 
-      {step === "details" ? (
-        <form onSubmit={handleRequestOtp} className="space-y-4">
-          {mode === "signup" ? (
-            <>
+        {notice && (
+          <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">
+            {notice}
+          </div>
+        )}
+
+        {step === "details" ? (
+          <form onSubmit={handleRequestOtp} className="space-y-4">
+            {mode === "signup" ? (
+              <>
+                <div>
+                  <label
+                    htmlFor="auth-name"
+                    className="mb-1.5 block text-xs font-semibold text-[#231F54]"
+                  >
+                    Full Name
+                  </label>
+                  <input
+                    id="auth-name"
+                    name="name"
+                    type="text"
+                    required
+                    autoComplete="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Your name"
+                    className="w-full rounded-xl border border-[#D2D4E8] bg-white px-4 py-3 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="auth-username"
+                    className="mb-1.5 block text-xs font-semibold text-[#231F54]"
+                  >
+                    Username
+                  </label>
+                  <input
+                    id="auth-username"
+                    name="username"
+                    type="text"
+                    required
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) =>
+                      setUsername(
+                        e.target.value.replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 24)
+                      )
+                    }
+                    placeholder="papan_07"
+                    className="w-full rounded-xl border border-[#D2D4E8] bg-white px-4 py-3 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="auth-email"
+                    className="mb-1.5 block text-xs font-semibold text-[#231F54]"
+                  >
+                    Email
+                  </label>
+                  <input
+                    id="auth-email"
+                    name="email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full rounded-xl border border-[#D2D4E8] bg-white px-4 py-3 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="auth-number"
+                    className="mb-1.5 block text-xs font-semibold text-[#231F54]"
+                  >
+                    Phone Number
+                  </label>
+                  <input
+                    id="auth-number"
+                    name="number"
+                    type="tel"
+                    required
+                    autoComplete="tel"
+                    value={number}
+                    onChange={(e) => setNumber(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    className="w-full rounded-xl border border-[#D2D4E8] bg-white px-4 py-3 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15"
+                  />
+                </div>
+              </>
+            ) : (
               <div>
                 <label
-                  htmlFor="auth-name"
-                  className="mb-1.5 block text-xs font-medium text-[#6E6A75]"
+                  htmlFor="auth-identifier"
+                  className="mb-1.5 block text-xs font-semibold text-[#231F54]"
                 >
-                  Full Name
+                  Username or Email
                 </label>
                 <input
-                  id="auth-name"
-                  name="name"
-                  type="text"
-                  required
-                  autoComplete="name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Your full name"
-                  className="w-full rounded-2xl border border-[#E2DCE4] bg-white px-4 py-3 text-sm text-[#2D2A32] outline-none transition placeholder:text-[#B9B3BF] focus:border-[#78244C] focus:ring-2 focus:ring-[#78244C]/15 lg:rounded-md lg:px-3.5 lg:py-2.5"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="auth-username"
-                  className="mb-1.5 block text-xs font-medium text-[#6E6A75]"
-                >
-                  Username
-                </label>
-                <input
-                  id="auth-username"
-                  name="username"
+                  id="auth-identifier"
+                  name="identifier"
                   type="text"
                   required
                   autoComplete="username"
-                  value={username}
-                  onChange={(e) =>
-                    setUsername(
-                      e.target.value.replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 24)
-                    )
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="username or you@example.com"
+                  className="w-full rounded-xl border border-[#D2D4E8] bg-white px-4 py-3 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15"
+                />
+              </div>
+            )}
+
+            {mode !== "reset" && (
+              <div>
+                <label
+                  htmlFor="auth-password"
+                  className="mb-1.5 block text-xs font-semibold text-[#231F54]"
+                >
+                  Password
+                </label>
+                <PasswordInput
+                  id="auth-password"
+                  name="password"
+                  value={password}
+                  onChange={setPassword}
+                  minLength={mode === "signup" ? 8 : undefined}
+                  autoComplete={
+                    mode === "signup" ? "new-password" : "current-password"
                   }
-                  placeholder="papan_07"
-                  className="w-full rounded-2xl border border-[#E2DCE4] bg-white px-4 py-3 text-sm text-[#2D2A32] outline-none transition placeholder:text-[#B9B3BF] focus:border-[#78244C] focus:ring-2 focus:ring-[#78244C]/15 lg:rounded-md lg:px-3.5 lg:py-2.5"
+                  placeholder={
+                    mode === "signup" ? "At least 8 characters" : "••••••••••••"
+                  }
                 />
-              </div>
 
-              <div>
-                <label
-                  htmlFor="auth-email"
-                  className="mb-1.5 block text-xs font-medium text-[#6E6A75]"
-                >
-                  Email
-                </label>
-                <input
-                  id="auth-email"
-                  name="email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="mail@abc.com"
-                  className="w-full rounded-2xl border border-[#E2DCE4] bg-white px-4 py-3 text-sm text-[#2D2A32] outline-none transition placeholder:text-[#B9B3BF] focus:border-[#78244C] focus:ring-2 focus:ring-[#78244C]/15 lg:rounded-md lg:px-3.5 lg:py-2.5"
-                />
-              </div>
+                {mode === "signup" && (
+                  <div className="mt-2.5 space-y-2 rounded-xl border border-[#E2E4F3] bg-[#F6F7FD] px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                      <span
+                        className={
+                          password.length === 0
+                            ? "text-[#6E747A]"
+                            : isPasswordStrong
+                              ? "text-emerald-600"
+                              : "text-red-600"
+                        }
+                      >
+                        {password.length === 0
+                          ? "Password strength"
+                          : isPasswordStrong
+                            ? "Strong password — everything looks okay"
+                            : passedChecksCount <= 2
+                              ? "Weak password — add missing checks"
+                              : "Not strong yet — complete all checks"}
+                      </span>
+                      <span
+                        className={
+                          password.length === 0
+                            ? "text-[#6E747A]"
+                            : isPasswordStrong
+                              ? "text-emerald-600"
+                              : "text-red-600"
+                        }
+                      >
+                        {passedChecksCount}/{passwordChecks.length}
+                      </span>
+                    </div>
 
-              <div>
-                <label
-                  htmlFor="auth-number"
-                  className="mb-1.5 block text-xs font-medium text-[#6E6A75]"
-                >
-                  Phone Number
-                </label>
-                <input
-                  id="auth-number"
-                  name="number"
-                  type="tel"
-                  required
-                  autoComplete="tel"
-                  value={number}
-                  onChange={(e) => setNumber(e.target.value)}
-                  placeholder="+91 98765 43210"
-                  className="w-full rounded-2xl border border-[#E2DCE4] bg-white px-4 py-3 text-sm text-[#2D2A32] outline-none transition placeholder:text-[#B9B3BF] focus:border-[#78244C] focus:ring-2 focus:ring-[#78244C]/15 lg:rounded-md lg:px-3.5 lg:py-2.5"
-                />
+                    <div className="grid grid-cols-5 gap-1">
+                      {passwordChecks.map((check, idx) => (
+                        <span
+                          key={check.label}
+                          className={`h-1.5 rounded-full transition-colors ${
+                            password.length === 0 || idx >= passedChecksCount
+                              ? "bg-[#DDE0F2]"
+                              : isPasswordStrong
+                                ? "bg-emerald-500"
+                                : "bg-red-500"
+                          }`}
+                        />
+                      ))}
+                    </div>
+
+                    <ul className="grid grid-cols-1 gap-1 pt-0.5 text-[11px] font-medium sm:grid-cols-2">
+                      {passwordChecks.map((check) => {
+                        const stateColor =
+                          password.length === 0
+                            ? "text-[#6E747A]"
+                            : check.passed
+                              ? "text-emerald-600"
+                              : "text-red-600";
+                        const marker =
+                          password.length === 0
+                            ? "•"
+                            : check.passed
+                              ? "✓"
+                              : "✕";
+                        return (
+                          <li
+                            key={check.label}
+                            className={`flex items-center gap-1.5 ${stateColor}`}
+                          >
+                            <span aria-hidden="true" className="font-bold">
+                              {marker}
+                            </span>
+                            <span>{check.label}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
               </div>
-            </>
-          ) : (
+            )}
+
+            {mode === "login" && (
+              <div className="flex items-center justify-between pt-1 text-xs">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-[#5F5B68]">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-[#D2D4E8] accent-[#433E9E]"
+                  />
+                  Remember Me
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => switchMode("reset")}
+                  className="font-medium text-[#433E9E] underline-offset-2 transition hover:underline"
+                >
+                  Forgot Password?
+                </button>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="mt-3 w-full rounded-full bg-[#433E9E] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#343082] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {loading
+                ? mode === "login"
+                  ? "Verifying password & sending OTP..."
+                  : "Sending OTP..."
+                : mode === "login"
+                  ? "Log in"
+                  : mode === "signup"
+                    ? "Sign up"
+                    : "Send Reset OTP"}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleVerifyOtp} className="space-y-4">
+            <div className="rounded-xl border border-[#DDE0F2] bg-[#F6F7FD] px-3.5 py-2.5 text-center text-xs text-[#55587A] lg:text-left">
+              OTP sent to your registered email{" "}
+              {otpTargetHint && (
+                <span className="font-semibold text-[#433E9E]">
+                  {otpTargetHint}
+                </span>
+              )}
+            </div>
+
             <div>
               <label
-                htmlFor="auth-identifier"
-                className="mb-1.5 block text-xs font-medium text-[#6E6A75]"
+                htmlFor="auth-otp"
+                className="mb-1.5 block text-xs font-semibold text-[#231F54]"
               >
-                Username or Email
+                6-Digit Email OTP
               </label>
               <input
-                id="auth-identifier"
-                name="identifier"
+                id="auth-otp"
+                name="otp"
                 type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                pattern="\d{6}"
                 required
-                autoComplete="username"
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="username or mail@abc.com"
-                className="w-full rounded-2xl border border-[#E2DCE4] bg-white px-4 py-3 text-sm text-[#2D2A32] outline-none transition placeholder:text-[#B9B3BF] focus:border-[#78244C] focus:ring-2 focus:ring-[#78244C]/15 lg:rounded-md lg:px-3.5 lg:py-2.5"
+                value={otp}
+                onChange={(e) =>
+                  setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+                placeholder="123456"
+                className="w-full rounded-xl border border-[#D2D4E8] bg-white px-4 py-3 text-center font-mono text-lg font-semibold tracking-[0.4em] text-[#231F54] outline-none transition placeholder:text-[#B4B6CC] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15"
               />
             </div>
-          )}
 
-          {mode !== "reset" && (
-            <div>
-              <label
-                htmlFor="auth-password"
-                className="mb-1.5 block text-xs font-medium text-[#6E6A75]"
+            {mode === "reset" && (
+              <>
+                <div>
+                  <label
+                    htmlFor="auth-new-password"
+                    className="mb-1.5 block text-xs font-semibold text-[#231F54]"
+                  >
+                    New Password
+                  </label>
+                  <PasswordInput
+                    id="auth-new-password"
+                    name="newPassword"
+                    value={newPassword}
+                    onChange={setNewPassword}
+                    minLength={8}
+                    autoComplete="new-password"
+                    placeholder="At least 8 characters"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="auth-confirm-new-password"
+                    className="mb-1.5 block text-xs font-semibold text-[#231F54]"
+                  >
+                    Confirm New Password
+                  </label>
+                  <PasswordInput
+                    id="auth-confirm-new-password"
+                    name="confirmNewPassword"
+                    value={confirmNewPassword}
+                    onChange={setConfirmNewPassword}
+                    minLength={8}
+                    autoComplete="new-password"
+                    placeholder="Re-enter new password"
+                  />
+                </div>
+              </>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading || otp.length !== 6}
+              className="w-full rounded-full bg-[#433E9E] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#343082] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {loading
+                ? "Verifying..."
+                : mode === "signup"
+                  ? "Verify OTP & Create Account"
+                  : mode === "login"
+                    ? "Verify OTP & Log in"
+                    : "Update Password"}
+            </button>
+
+            <div className="flex items-center justify-between pt-1 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setStep("details");
+                  setOtp("");
+                  setError(null);
+                  setNotice(null);
+                }}
+                className="font-medium text-[#5F6282] transition hover:text-[#231F54]"
               >
-                Password
-              </label>
-              <PasswordInput
-                id="auth-password"
-                name="password"
-                value={password}
-                onChange={setPassword}
-                minLength={mode === "signup" ? 8 : undefined}
-                autoComplete={
-                  mode === "signup" ? "new-password" : "current-password"
-                }
-                placeholder={
-                  mode === "signup" ? "Minimum 8 characters" : "••••••••••••"
-                }
-              />
-            </div>
-          )}
-
-          {mode === "login" && (
-            <div className="flex items-center justify-between pt-0.5 text-xs">
-              <label className="inline-flex cursor-pointer items-center gap-2 text-[#8C8594]">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-[#D4CCD8] accent-[#78244C]"
-                />
-                Remember Me
-              </label>
+                &larr; Back
+              </button>
 
               <button
                 type="button"
-                onClick={() => switchMode("reset")}
-                className="font-medium text-[#78244C] transition hover:underline"
+                onClick={() => handleRequestOtp()}
+                disabled={loading || cooldown > 0}
+                className="font-semibold text-[#433E9E] transition hover:underline disabled:cursor-not-allowed disabled:text-[#A3A6BF]"
               >
-                Forgot Password?
+                {cooldown > 0 ? `Resend OTP in ${cooldown}s` : "Resend OTP"}
               </button>
             </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="mt-2 w-full rounded-full bg-[#78244C] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#611B3C] disabled:cursor-not-allowed disabled:opacity-60 lg:rounded-md lg:py-2.5"
-          >
-            {loading
-              ? mode === "login"
-                ? "Verifying password & sending OTP..."
-                : "Sending OTP..."
-              : mode === "login"
-                ? "Login"
-                : mode === "signup"
-                  ? "Sign Up"
-                  : "Send Reset OTP"}
-          </button>
-        </form>
-      ) : (
-        <form onSubmit={handleVerifyOtp} className="space-y-4">
-          <div className="rounded-xl border border-[#EDE6EF] bg-[#FCF8FA] px-3.5 py-2.5 text-center text-xs text-[#6E6A75] lg:rounded-md lg:text-left">
-            OTP sent to your registered email{" "}
-            {otpTargetHint && (
-              <span className="font-semibold text-[#5A1C46]">
-                {otpTargetHint}
-              </span>
-            )}
-          </div>
-
-          <div>
-            <label
-              htmlFor="auth-otp"
-              className="mb-1.5 block text-xs font-medium text-[#6E6A75]"
-            >
-              6-Digit Email OTP
-            </label>
-            <input
-              id="auth-otp"
-              name="otp"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              pattern="\d{6}"
-              required
-              value={otp}
-              onChange={(e) =>
-                setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
-              }
-              placeholder="123456"
-              className="w-full rounded-2xl border border-[#E2DCE4] bg-white px-4 py-3 text-center font-mono text-lg font-semibold tracking-[0.4em] text-[#2D2A32] outline-none transition placeholder:text-[#C9C3CE] focus:border-[#78244C] focus:ring-2 focus:ring-[#78244C]/15 lg:rounded-md lg:px-3.5 lg:py-2.5"
-            />
-          </div>
-
-          {mode === "reset" && (
-            <>
-              <div>
-                <label
-                  htmlFor="auth-new-password"
-                  className="mb-1.5 block text-xs font-medium text-[#6E6A75]"
-                >
-                  New Password
-                </label>
-                <PasswordInput
-                  id="auth-new-password"
-                  name="newPassword"
-                  value={newPassword}
-                  onChange={setNewPassword}
-                  minLength={8}
-                  autoComplete="new-password"
-                  placeholder="Minimum 8 characters"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="auth-confirm-new-password"
-                  className="mb-1.5 block text-xs font-medium text-[#6E6A75]"
-                >
-                  Confirm New Password
-                </label>
-                <PasswordInput
-                  id="auth-confirm-new-password"
-                  name="confirmNewPassword"
-                  value={confirmNewPassword}
-                  onChange={setConfirmNewPassword}
-                  minLength={8}
-                  autoComplete="new-password"
-                  placeholder="Re-enter new password"
-                />
-              </div>
-            </>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading || otp.length !== 6}
-            className="w-full rounded-full bg-[#78244C] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#611B3C] disabled:cursor-not-allowed disabled:opacity-60 lg:rounded-md lg:py-2.5"
-          >
-            {loading
-              ? "Verifying..."
-              : mode === "signup"
-                ? "Verify OTP & Create Account"
-                : mode === "login"
-                  ? "Verify OTP & Login"
-                  : "Update Password"}
-          </button>
-
-          <div className="flex items-center justify-between pt-1 text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                setStep("details");
-                setOtp("");
-                setError(null);
-                setNotice(null);
-              }}
-              className="font-medium text-[#7C7785] transition hover:text-[#2D2A32]"
-            >
-              &larr; Back
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleRequestOtp()}
-              disabled={loading || cooldown > 0}
-              className="font-semibold text-[#78244C] transition hover:underline disabled:cursor-not-allowed disabled:text-[#B9B3BF]"
-            >
-              {cooldown > 0 ? `Resend OTP in ${cooldown}s` : "Resend OTP"}
-            </button>
-          </div>
-        </form>
-      )}
+          </form>
+        )}
+      </div>
 
       {/* Footer mode switch */}
-      <div className="mt-7 lg:mt-10">
+      <div className="mt-8 space-y-2.5 text-center text-xs text-[#55587A]">
         {mode === "login" ? (
-          <div className="space-y-3 text-center">
+          <p>
+            Don&apos;t have an account?{" "}
             <button
               type="button"
               onClick={() => switchMode("signup")}
-              className="w-full rounded-full bg-[#F5F2F6] px-4 py-3 text-sm font-semibold text-[#5A1C46] transition hover:bg-[#ECE6EE] lg:hidden"
+              className="font-medium text-[#433E9E] underline underline-offset-2 transition hover:text-[#343082]"
             >
-              Create an account
+              Sign up
             </button>
-            <p className="hidden text-center text-xs text-[#8C8594] lg:block">
-              Not Registered Yet?{" "}
-              <button
-                type="button"
-                onClick={() => switchMode("signup")}
-                className="font-semibold text-[#78244C] transition hover:underline"
-              >
-                Create an account
-              </button>
-            </p>
-          </div>
+          </p>
         ) : (
-          <div className="space-y-3 text-center">
+          <p>
+            {mode === "reset"
+              ? "Remembered your password? "
+              : "Have an account? "}
             <button
               type="button"
               onClick={() => switchMode("login")}
-              className="w-full rounded-full bg-[#F5F2F6] px-4 py-3 text-sm font-semibold text-[#5A1C46] transition hover:bg-[#ECE6EE] lg:hidden"
+              className="font-medium text-[#433E9E] underline underline-offset-2 transition hover:text-[#343082]"
             >
-              {mode === "reset" ? "Back to Login" : "Login to your account"}
+              Log in
             </button>
-            <p className="hidden text-center text-xs text-[#8C8594] lg:block">
-              {mode === "reset"
-                ? "Remembered your password? "
-                : "Already have an account? "}
-              <button
-                type="button"
-                onClick={() => switchMode("login")}
-                className="font-semibold text-[#78244C] transition hover:underline"
-              >
-                {mode === "reset" ? "Back to Login" : "Login to your account"}
-              </button>
-            </p>
-          </div>
+          </p>
         )}
+
+        <div>
+          <Link
+            href="/"
+            className="inline-block font-medium text-[#433E9E] underline underline-offset-2 transition hover:text-[#343082]"
+          >
+            Back to home
+          </Link>
+        </div>
       </div>
     </div>
   );

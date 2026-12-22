@@ -14,8 +14,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "H!. — Real-Time Chat",
-  description: "Sign up or log in to H!. to start chatting in real time.",
+  title: "Hiee! — Real-Time Chat",
+  description: "Sign up or log in to Hiee! to start chatting in real time.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
