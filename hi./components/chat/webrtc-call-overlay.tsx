@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { AvatarContent } from "@/components/chat/user-avatar";
 import { getAvatarGradient } from "@/lib/chat/avatar";
 import type {
   CallPeerInfo,
@@ -12,6 +13,8 @@ interface WebRtcCallOverlayProps {
   status: CallStatus;
   callType: CallType;
   peer: CallPeerInfo | null;
+  peerOnline?: boolean;
+  peerRinging?: boolean;
   micMuted: boolean;
   cameraOff: boolean;
   elapsedSeconds: number;
@@ -37,6 +40,8 @@ export function WebRtcCallOverlay({
   status,
   callType,
   peer,
+  peerOnline = false,
+  peerRinging = false,
   micMuted,
   cameraOff,
   elapsedSeconds,
@@ -100,6 +105,7 @@ export function WebRtcCallOverlay({
   }
 
   const avatarBg = getAvatarGradient(peer.id);
+  const isRinging = Boolean(peerOnline || peerRinging);
 
   if (status === "incoming") {
     return (
@@ -108,7 +114,11 @@ export function WebRtcCallOverlay({
           <div
             className={`flex h-12 w-12 shrink-0 animate-pulse items-center justify-center rounded-full bg-gradient-to-br ${avatarBg} text-sm font-bold text-[#232234] ring-4 ring-white/15`}
           >
-            {peer.initials}
+            <AvatarContent
+              avatarUrl={peer.avatarUrl}
+              name={peer.name}
+              initials={peer.initials}
+            />
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-bold uppercase tracking-wider text-white/70">
@@ -170,11 +180,17 @@ export function WebRtcCallOverlay({
               <div
                 className={`flex h-28 w-28 items-center justify-center rounded-full bg-gradient-to-br ${avatarBg} text-3xl font-bold text-[#232234] shadow-2xl ring-8 ring-white/10`}
               >
-                {peer.initials}
+                <AvatarContent
+                  avatarUrl={peer.avatarUrl}
+                  name={peer.name}
+                  initials={peer.initials}
+                />
               </div>
               <p className="mt-4 text-sm font-medium text-white/75">
                 {status === "outgoing"
-                  ? `Calling ${peer.name}...`
+                  ? isRinging
+                    ? `Ringing ${peer.name}...`
+                    : `Calling ${peer.name}...`
                   : "Waiting for camera video..."}
               </p>
             </div>
@@ -195,7 +211,9 @@ export function WebRtcCallOverlay({
             </h2>
             <p className="mt-0.5 text-xs font-medium text-white/80">
               {status === "outgoing"
-                ? "Calling..."
+                ? isRinging
+                  ? "Ringing..."
+                  : "Calling..."
                 : `${formatDuration(elapsedSeconds)} · HD`}
             </p>
           </div>
@@ -470,7 +488,11 @@ export function WebRtcCallOverlay({
             <div
               className={`flex h-24 w-24 items-center justify-center rounded-full bg-gradient-to-br ${avatarBg} text-3xl font-bold text-[#232234] shadow-lg`}
             >
-              {peer.initials}
+              <AvatarContent
+                avatarUrl={peer.avatarUrl}
+                name={peer.name}
+                initials={peer.initials}
+              />
             </div>
           </div>
         </div>
@@ -481,7 +503,9 @@ export function WebRtcCallOverlay({
         </h2>
         <p className="mt-1.5 text-sm font-medium text-white/75">
           {status === "outgoing"
-            ? "Voice call · Ringing..."
+            ? isRinging
+              ? "Voice call · Ringing..."
+              : "Voice call · Calling..."
             : `Voice call · ${formatDuration(elapsedSeconds)}`}
         </p>
 

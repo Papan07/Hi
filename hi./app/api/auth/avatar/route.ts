@@ -1,12 +1,17 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { handleAuthRouteError } from "@/lib/auth/http";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getCurrentUser } from "@/lib/auth/session";
 import {
+  broadcastAvatarUpdate,
+  buildAvatarUrl,
+  getAvatarFilename,
+  resolveAvatarUrl,
+} from "@/lib/chat/avatar-server";
+import {
   CHAT_MEDIA_BUCKET,
-  createSignedMediaReadUrl,
   removeMediaObject,
   uploadBufferToMediaBucket,
 } from "@/lib/chat/storage";
@@ -14,14 +19,6 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 const MAX_AVATAR_BYTES = 8 * 1024 * 1024;
 const LOCAL_UPLOAD_DIR = path.join(process.cwd(), "uploads", "chat");
-
-function getAvatarFilename(userId: string): string {
-  return `avatar-${userId}.jpg`;
-}
-
-function buildAvatarUrl(userId: string): string {
-  return `/api/auth/avatar?raw=1&userId=${encodeURIComponent(userId)}&v=${Date.now()}`;
-}
 
 async function readAvatarBytes(filename: string): Promise<Buffer | null> {
   try {
@@ -42,15 +39,6 @@ async function readAvatarBytes(filename: string): Promise<Buffer | null> {
   } catch {
     return null;
   }
-}
-
-async function avatarExists(filename: string): Promise<boolean> {
-  const signed = await createSignedMediaReadUrl(filename).catch(() => null);
-  if (signed) return true;
-  const localStats = await stat(path.join(LOCAL_UPLOAD_DIR, filename)).catch(
-    () => null
-  );
-  return Boolean(localStats?.isFile());
 }
 
 export async function GET(request: Request) {
@@ -77,18 +65,19 @@ export async function GET(request: Request) {
           { status: 404 }
         );
       }
+      const hasVersion = Boolean(url.searchParams.get("v"));
       return new NextResponse(new Uint8Array(bytes), {
         status: 200,
         headers: {
           "Content-Type": "image/jpeg",
-          "Cache-Control": "private, no-store",
+          "Cache-Control": hasVersion ? "private, max-age=300" : "private, no-store",
         },
       });
     }
 
-    const exists = await avatarExists(filename);
+    const avatarUrl = await resolveAvatarUrl(requestedId);
     return NextResponse.json({
-      avatarUrl: exists ? buildAvatarUrl(requestedId) : null,
+      avatarUrl,
     });
   } catch (err) {
     return handleAuthRouteError(err);
@@ -128,9 +117,12 @@ export async function POST(request: Request) {
       await writeFile(path.join(LOCAL_UPLOAD_DIR, filename), buffer);
     }
 
+    const avatarUrl = buildAvatarUrl(currentUser.id);
+    await broadcastAvatarUpdate(currentUser.id, avatarUrl);
+
     return NextResponse.json({
       ok: true,
-      avatarUrl: buildAvatarUrl(currentUser.id),
+      avatarUrl,
     });
   } catch (err) {
     return handleAuthRouteError(err);
@@ -146,6 +138,7 @@ export async function DELETE() {
 
     const filename = getAvatarFilename(currentUser.id);
     await removeMediaObject(`/api/chat/media/${filename}`);
+    await broadcastAvatarUpdate(currentUser.id, null);
 
     return NextResponse.json({ ok: true, avatarUrl: null });
   } catch (err) {

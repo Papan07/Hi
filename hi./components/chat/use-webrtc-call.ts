@@ -11,6 +11,7 @@ export interface CallPeerInfo {
   name: string;
   handle: string;
   initials: string;
+  avatarUrl?: string | null;
   conversationId: string;
 }
 
@@ -24,6 +25,7 @@ interface IncomingOfferPayload {
     name: string;
     handle: string;
     initials: string;
+    avatarUrl?: string | null;
   };
 }
 
@@ -37,6 +39,7 @@ interface UseWebRtcCallOptions {
   currentUser: AuthUser;
   isRealtimeConnected: boolean;
   isPeerOnline: (userId: string) => boolean;
+  onlineUserIds?: Set<string>;
   sendSignal: (
     targetUserId: string,
     event: string,
@@ -48,6 +51,7 @@ export function useWebRtcCall({
   currentUser,
   isRealtimeConnected,
   isPeerOnline,
+  onlineUserIds,
   sendSignal,
 }: UseWebRtcCallOptions) {
   const [status, setStatus] = useState<CallStatus>("idle");
@@ -57,6 +61,7 @@ export function useWebRtcCall({
   const [micMuted, setMicMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [peerRinging, setPeerRinging] = useState(false);
 
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
@@ -66,6 +71,7 @@ export function useWebRtcCall({
   const incomingOfferRef = useRef<IncomingOfferPayload | null>(null);
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const peerRef = useRef<CallPeerInfo | null>(null);
+  const outgoingOfferSentWhileOnlineRef = useRef(false);
 
   const cleanupMediaAndPc = useCallback(() => {
     if (pcRef.current) {
@@ -84,12 +90,14 @@ export function useWebRtcCall({
     incomingOfferRef.current = null;
     pendingCandidatesRef.current = [];
     peerRef.current = null;
+    outgoingOfferSentWhileOnlineRef.current = false;
 
     setLocalStream(null);
     setRemoteStream(null);
     setMicMuted(false);
     setCameraOff(false);
     setElapsedSeconds(0);
+    setPeerRinging(false);
     setPeer(null);
     setStatus("idle");
   }, []);
@@ -101,6 +109,32 @@ export function useWebRtcCall({
     }, 1000);
     return () => clearInterval(timer);
   }, [status]);
+
+  useEffect(() => {
+    if (status !== "outgoing" || !peer || !onlineUserIds) return;
+    const peerIsOnlineNow = onlineUserIds.has(peer.id);
+    if (!peerIsOnlineNow || outgoingOfferSentWhileOnlineRef.current) return;
+
+    const pc = pcRef.current;
+    if (!pc?.localDescription) return;
+
+    outgoingOfferSentWhileOnlineRef.current = true;
+    void sendSignal(peer.id, "webrtc:offer", {
+      fromUserId: currentUser.id,
+      conversationId: peer.conversationId,
+      callType,
+      offer: pc.localDescription,
+      caller: {
+        id: currentUser.id,
+        name: currentUser.name,
+        handle: currentUser.username
+          ? `@${currentUser.username}`
+          : currentUser.email,
+        initials: currentUser.name.slice(0, 2).toUpperCase(),
+        avatarUrl: currentUser.avatarUrl ?? null,
+      },
+    });
+  }, [callType, currentUser, onlineUserIds, peer, sendSignal, status]);
 
   useEffect(() => {
     return () => {
@@ -185,6 +219,7 @@ export function useWebRtcCall({
           name: offerPayload.caller.name,
           handle: offerPayload.caller.handle,
           initials: offerPayload.caller.initials,
+          avatarUrl: offerPayload.caller.avatarUrl ?? null,
           conversationId: offerPayload.conversationId,
         };
         peerRef.current = callerPeer;
@@ -192,6 +227,17 @@ export function useWebRtcCall({
         setCallType(offerPayload.callType === "video" ? "video" : "audio");
         setCallError(null);
         setStatus("incoming");
+        void sendSignal(offerPayload.fromUserId, "webrtc:ringing", {
+          fromUserId: currentUser.id,
+          conversationId: offerPayload.conversationId,
+        });
+        return;
+      }
+
+      if (eventName === "webrtc:ringing") {
+        if (peerRef.current && payload.fromUserId === peerRef.current.id) {
+          setPeerRinging(true);
+        }
         return;
       }
 
@@ -259,11 +305,6 @@ export function useWebRtcCall({
         return;
       }
 
-      if (!isPeerOnline(targetPeer.id)) {
-        setCallError("User is currently offline on Hiee!.");
-        return;
-      }
-
       if (!navigator.mediaDevices?.getUserMedia) {
         setCallError("Audio/Video calling requires browser media permissions.");
         return;
@@ -276,8 +317,11 @@ export function useWebRtcCall({
         });
         localStreamRef.current = stream;
         setLocalStream(stream);
+        const peerWasOnline = isPeerOnline(targetPeer.id);
+        outgoingOfferSentWhileOnlineRef.current = peerWasOnline;
         peerRef.current = targetPeer;
         setPeer(targetPeer);
+        setPeerRinging(peerWasOnline);
         setCallType(type);
         setStatus("outgoing");
 
@@ -297,6 +341,7 @@ export function useWebRtcCall({
               ? `@${currentUser.username}`
               : currentUser.email,
             initials: currentUser.name.slice(0, 2).toUpperCase(),
+            avatarUrl: currentUser.avatarUrl ?? null,
           },
         });
       } catch (err) {
@@ -413,6 +458,7 @@ export function useWebRtcCall({
     micMuted,
     cameraOff,
     elapsedSeconds,
+    peerRinging,
     localStream,
     remoteStream,
     handleSignalEvent,

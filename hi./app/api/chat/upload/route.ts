@@ -8,6 +8,7 @@ import {
   createSignedMediaUpload,
   uploadBufferToMediaBucket,
 } from "@/lib/chat/storage";
+import { resolveMimeForExtension } from "@/lib/chat/media-types";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
 
@@ -49,13 +50,15 @@ function inferAttachmentKind(mime: string, ext: string): ChatAttachmentKind {
 }
 
 function resolveExtension(fileName: string, mimeType: string): string {
-  const normalizedMime = mimeType.split(";")[0].trim().toLowerCase();
-  if (MIME_TO_EXT[normalizedMime]) {
-    return MIME_TO_EXT[normalizedMime];
-  }
+  // Always honor an explicit valid file extension first so containers like
+  // .apk, .docx, .xlsx, .csv, or .md aren't overwritten by generic MIME types.
   const extFromName = path.extname(fileName).replace(/^\./, "").toLowerCase();
   if (/^[a-z0-9]{1,8}$/.test(extFromName)) {
     return extFromName;
+  }
+  const normalizedMime = mimeType.split(";")[0].trim().toLowerCase();
+  if (MIME_TO_EXT[normalizedMime]) {
+    return MIME_TO_EXT[normalizedMime];
   }
   return "bin";
 }
@@ -123,6 +126,7 @@ export async function POST(request: Request) {
 
       const ext = resolveExtension(rawName, rawMime);
       const kind = normalizeKind(body?.kind, rawMime, ext);
+      const resolvedMime = resolveMimeForExtension(ext, rawMime);
       const safeFilename = `${crypto.randomUUID()}.${ext}`;
       const signed = await createSignedMediaUpload(safeFilename);
       const label = (rawName || defaultLabelForKind(kind, ext))
@@ -138,6 +142,8 @@ export async function POST(request: Request) {
           type: kind,
           label,
           duration: parsedDuration,
+          size: fileSize,
+          mimeType: resolvedMime,
         },
         { status: 201 }
       );
@@ -169,8 +175,7 @@ export async function POST(request: Request) {
     const kind = normalizeKind(formData.get("kind"), fileEntry.type || "", ext);
     const safeFilename = `${crypto.randomUUID()}.${ext}`;
     const buffer = Buffer.from(await fileEntry.arrayBuffer());
-    const mime =
-      fileEntry.type.split(";")[0].trim() || "application/octet-stream";
+    const mime = resolveMimeForExtension(ext, fileEntry.type || "");
 
     await uploadBufferToMediaBucket(safeFilename, buffer, mime);
 
@@ -184,6 +189,8 @@ export async function POST(request: Request) {
         type: kind,
         label,
         duration: parsedDuration,
+        size: fileEntry.size,
+        mimeType: mime,
       },
       { status: 201 }
     );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export interface ChatThemePreset {
   id: string;
@@ -86,6 +87,7 @@ interface ChatInsideMenuProps {
   onSelectTheme: (themeId: string) => void;
   onReportSubmit: (reason: string) => void;
   triggerClassName?: string;
+  portalTarget?: HTMLElement | null;
 }
 
 const REPORT_REASONS = [
@@ -106,6 +108,7 @@ export function ChatInsideMenu({
   onSelectTheme,
   onReportSubmit,
   triggerClassName = "h-9 w-9 text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]",
+  portalTarget,
 }: ChatInsideMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -123,6 +126,20 @@ export function ChatInsideMenu({
     }
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (!modal) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setModal(null);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [modal]);
+
+  const modalPortalNode =
+    portalTarget ?? (typeof document !== "undefined" ? document.body : null);
 
   return (
     <>
@@ -294,136 +311,151 @@ export function ChatInsideMenu({
         )}
       </div>
 
-      {/* Chat Theme Picker Modal */}
-      {modal === "theme" && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm">
-          <div className="auth-fade-up flex max-h-[84dvh] w-full max-w-sm flex-col overflow-hidden rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-modal-bg)] p-6 text-[var(--chat-text)] shadow-2xl">
-            <div className="mb-4 flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-[var(--chat-text)]">
-                  Chat Theme
-                </h2>
-                <p className="text-xs text-[var(--chat-text-muted)]">
-                  Choose a wallpaper glow for {contactName}
-                </p>
+      {/* Portal Theme & Report modals outside <header>'s backdrop-blur containing block */}
+      {modalPortalNode &&
+        modal === "theme" &&
+        createPortal(
+          <div
+            onClick={() => setModal(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="auth-fade-up flex max-h-[84dvh] w-full max-w-sm flex-col overflow-hidden rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-modal-bg)] p-6 text-[var(--chat-text)] shadow-2xl"
+            >
+              <div className="mb-4 flex items-center justify-between">
+                <div>
+                  <h2 className="text-lg font-bold text-[var(--chat-text)]">
+                    Chat Theme
+                  </h2>
+                  <p className="text-xs text-[var(--chat-text-muted)]">
+                    Choose a wallpaper glow for {contactName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModal(null)}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                >
+                  ✕
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setModal(null)}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-              >
-                ✕
-              </button>
-            </div>
 
-            <div className="grid grid-cols-1 gap-2 overflow-y-auto pr-1">
-              {CHAT_THEMES.map((theme) => {
-                const selected = theme.id === activeThemeId;
-                return (
-                  <button
-                    key={theme.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectTheme(theme.id);
-                      setModal(null);
-                    }}
-                    className={`flex items-center justify-between rounded-2xl border p-3 text-left transition ${
-                      selected
-                        ? "border-[var(--chat-accent-soft)] bg-[var(--chat-surface-strong)]"
-                        : "border-[var(--chat-border)] bg-[var(--chat-surface)] hover:bg-[var(--chat-surface-hover)]"
+              <div className="grid grid-cols-1 gap-2 overflow-y-auto pr-1">
+                {CHAT_THEMES.map((theme) => {
+                  const selected = theme.id === activeThemeId;
+                  return (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectTheme(theme.id);
+                        setModal(null);
+                      }}
+                      className={`flex items-center justify-between rounded-2xl border p-3 text-left transition ${
+                        selected
+                          ? "border-[var(--chat-accent-soft)] bg-[var(--chat-surface-strong)]"
+                          : "border-[var(--chat-border)] bg-[var(--chat-surface)] hover:bg-[var(--chat-surface-hover)]"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <span
+                          className={`h-8 w-8 rounded-full bg-gradient-to-br ${theme.swatch} ring-2 ring-black/15`}
+                        />
+                        <span className="text-sm font-semibold text-[var(--chat-text)]">
+                          {theme.name}
+                        </span>
+                      </div>
+                      {selected && (
+                        <span className="rounded-full bg-[var(--chat-pill-bg)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--chat-pill-text)]">
+                          Active
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>,
+          modalPortalNode
+        )}
+
+      {modalPortalNode &&
+        modal === "report" &&
+        createPortal(
+          <div
+            onClick={() => setModal(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          >
+            <form
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={(e) => {
+                e.preventDefault();
+                onReportSubmit(reportReason);
+                setModal(null);
+              }}
+              className="auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-modal-bg)] p-6 text-[var(--chat-text)] shadow-2xl"
+            >
+              <div className="mb-4 flex items-center justify-between">
+                <div>
+                  <h2 className="text-lg font-bold text-[var(--chat-text)]">
+                    Report {contactName}
+                  </h2>
+                  <p className="text-xs text-[var(--chat-text-muted)]">
+                    Select a reason for reporting this conversation
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModal(null)}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {REPORT_REASONS.map((reason) => (
+                  <label
+                    key={reason}
+                    className={`flex cursor-pointer items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-sm transition ${
+                      reportReason === reason
+                        ? "border-[var(--chat-accent-soft)] bg-[var(--chat-surface-strong)] text-[var(--chat-text)]"
+                        : "border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text-muted)]"
                     }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <span
-                        className={`h-8 w-8 rounded-full bg-gradient-to-br ${theme.swatch} ring-2 ring-black/15`}
-                      />
-                      <span className="text-sm font-semibold text-[var(--chat-text)]">
-                        {theme.name}
-                      </span>
-                    </div>
-                    {selected && (
-                      <span className="rounded-full bg-[var(--chat-pill-bg)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--chat-pill-text)]">
-                        Active
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Report Modal */}
-      {modal === "report" && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              onReportSubmit(reportReason);
-              setModal(null);
-            }}
-            className="auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-modal-bg)] p-6 text-[var(--chat-text)] shadow-2xl"
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-[var(--chat-text)]">
-                  Report {contactName}
-                </h2>
-                <p className="text-xs text-[var(--chat-text-muted)]">
-                  Select a reason for reporting this conversation
-                </p>
+                    <input
+                      type="radio"
+                      name="reportReason"
+                      value={reason}
+                      checked={reportReason === reason}
+                      onChange={() => setReportReason(reason)}
+                      className="accent-[var(--chat-accent)]"
+                    />
+                    <span>{reason}</span>
+                  </label>
+                ))}
               </div>
-              <button
-                type="button"
-                onClick={() => setModal(null)}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
-              >
-                ✕
-              </button>
-            </div>
 
-            <div className="space-y-2">
-              {REPORT_REASONS.map((reason) => (
-                <label
-                  key={reason}
-                  className={`flex cursor-pointer items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-sm transition ${
-                    reportReason === reason
-                      ? "border-[var(--chat-accent-soft)] bg-[var(--chat-surface-strong)] text-[var(--chat-text)]"
-                      : "border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text-muted)]"
-                  }`}
+              <div className="mt-5 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setModal(null)}
+                  className="rounded-full px-4 py-2 text-xs font-semibold text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)]"
                 >
-                  <input
-                    type="radio"
-                    name="reportReason"
-                    value={reason}
-                    checked={reportReason === reason}
-                    onChange={() => setReportReason(reason)}
-                    className="accent-[var(--chat-accent)]"
-                  />
-                  <span>{reason}</span>
-                </label>
-              ))}
-            </div>
-
-            <div className="mt-5 flex justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setModal(null)}
-                className="rounded-full px-4 py-2 text-xs font-semibold text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded-full bg-[#D93848] px-5 py-2 text-xs font-bold text-white hover:bg-[#B82837]"
-              >
-                Submit Report
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-full bg-[#D93848] px-5 py-2 text-xs font-bold text-white hover:bg-[#B82837]"
+                >
+                  Submit Report
+                </button>
+              </div>
+            </form>
+          </div>,
+          modalPortalNode
+        )}
     </>
   );
 }

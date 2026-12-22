@@ -7,6 +7,7 @@ import {
   AddStatusMobileFlow,
   type PostedStatusItem,
 } from "@/components/chat/add-status-views";
+import { AvatarContent } from "@/components/chat/user-avatar";
 import type { SerializedThread } from "@/lib/chat/server";
 
 interface ChatStatusPanelProps {
@@ -350,7 +351,11 @@ export function ChatStatusPanel({
                         <div
                           className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-sm font-bold text-[#232234] ring-[2.5px] ring-[#4B6396] ring-offset-2 ring-offset-[var(--chat-panel-bg,#FFFFFF)] md:h-10 md:w-10 md:text-xs`}
                         >
-                          {t.initials}
+                          <AvatarContent
+                            avatarUrl={t.avatarUrl}
+                            name={t.name}
+                            initials={t.initials}
+                          />
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-[15px] font-bold text-[var(--chat-text)] md:text-sm">
@@ -390,7 +395,11 @@ export function ChatStatusPanel({
                         <div
                           className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-sm font-bold text-[#232234] ring-2 ring-[#9AA6B8] ring-offset-2 ring-offset-[var(--chat-panel-bg,#FFFFFF)] md:h-10 md:w-10 md:text-xs`}
                         >
-                          {t.initials}
+                          <AvatarContent
+                            avatarUrl={t.avatarUrl}
+                            name={t.name}
+                            initials={t.initials}
+                          />
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-[15px] font-bold text-[var(--chat-text)] md:text-sm">
@@ -527,16 +536,13 @@ export function ChatStatusPanel({
                 <div
                   className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br ${viewerAvatarBg} text-xs font-bold text-[#232234]`}
                 >
-                  {isViewingSelf && user.avatarUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={user.avatarUrl}
-                      alt={viewerName}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    viewerInitials
-                  )}
+                  <AvatarContent
+                    avatarUrl={
+                      isViewingSelf ? user.avatarUrl : selectedThread?.avatarUrl
+                    }
+                    name={viewerName}
+                    initials={viewerInitials}
+                  />
                 </div>
 
                 <div className="min-w-0">

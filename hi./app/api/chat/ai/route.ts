@@ -8,266 +8,187 @@ interface AiHistoryMessage {
   text: string;
 }
 
-const HIEE_SYSTEM_PROMPT = `You are Hiee, a warm, helpful, concise AI assistant built into the Hiee! messaging app (similar to Meta AI inside WhatsApp).
-Keep answers clear, friendly, and easy to read on mobile screens. Use short paragraphs or bullet points when helpful.`;
+const HYDROGEN_INTERACTIONS_URL =
+  "https://generativelanguage.googleapis.com/v1beta/interactions";
+const HYDROGEN_MODEL = "gemini-4-hydrogen";
 
-function safeEvalMath(expr: string): number | null {
-  const cleaned = expr.replace(/,/g, "").trim();
-  if (!/^[0-9+\-*/().%\s]+$/.test(cleaned)) return null;
-  if (!/[+\-*/%]/.test(cleaned)) return null;
-  try {
-    const tokens = cleaned.match(/\d+(?:\.\d+)?|[+\-*/()%]/g);
-    if (!tokens || tokens.length === 0) return null;
+const HIEE_SYSTEM_PROMPT = `You are Hiee, the fast, friendly AI assistant built into the Hiee! messaging app (created by Papan Namasudra).
 
-    let pos = 0;
-    function peek(): string | undefined {
-      return tokens![pos];
-    }
-    function consume(): string {
-      return tokens![pos++]!;
-    }
-    function parseExpression(): number {
-      let left = parseTerm();
-      while (peek() === "+" || peek() === "-") {
-        const op = consume();
-        const right = parseTerm();
-        left = op === "+" ? left + right : left - right;
-      }
-      return left;
-    }
-    function parseTerm(): number {
-      let left = parseFactor();
-      while (peek() === "*" || peek() === "/" || peek() === "%") {
-        const op = consume();
-        const right = parseFactor();
-        if (op === "*") left *= right;
-        else if (op === "/") {
-          if (right === 0) throw new Error("div0");
-          left /= right;
-        } else {
-          if (right === 0) throw new Error("div0");
-          left %= right;
-        }
-      }
-      return left;
-    }
-    function parseFactor(): number {
-      const tok = peek();
-      if (tok === "(") {
-        consume();
-        const val = parseExpression();
-        if (consume() !== ")") throw new Error("paren");
-        return val;
-      }
-      if (tok === "-") {
-        consume();
-        return -parseFactor();
-      }
-      if (tok === "+") {
-        consume();
-        return parseFactor();
-      }
-      const num = Number(consume());
-      if (!Number.isFinite(num)) throw new Error("nan");
-      return num;
-    }
+Identity & Creator:
+- Your name is Hiee.
+- You and the Hiee! app were created and built by Papan Namasudra.
+- If anyone asks who made you, who created you, who built you, who developed you, or who owns Hiee!, always answer clearly that Papan Namasudra made you.
 
-    const result = parseExpression();
-    if (pos !== tokens.length || !Number.isFinite(result)) return null;
-    return result;
-  } catch {
-    return null;
-  }
-}
+About the Hiee! App:
+- Messaging: Real-time 1-on-1 chats, Saved Messages (personal notes), typing indicators, online/offline presence, replies, emoji reactions, message editing, pinning, bookmarking, and delete for me / delete for everyone.
+- Read Ticks: Single tick (✓) when sent offline, double tick (✓✓) when delivered online, and blue double tick (✓✓) when seen.
+- Media & Documents: Photos, videos, voice messages, and WhatsApp-style document cards with file type badge, size, download progress, and an in-app viewer for PDF/text files.
+- Calls: Live WebRTC audio and video calls from any chat header or the Calls tab — shows "Calling..." when offline and "Ringing..." when online.
+- Status & People: Status/Updates tab for status notes and updates, plus a People tab and "+" button to find users and save contacts.
+- Customization & Settings: 9 themes (Sage Mist, Forest, Blush, Sunset, Ocean, Midnight, Midnight Slate, Forest Dusk, Warm Plum Dusk), custom accent colors, bubble styles, text sizes, privacy toggles, auto-download controls, and JSON chat backup export.
 
-function generateBuiltInHieeReply(
-  rawMessage: string,
-  history: AiHistoryMessage[],
-  userName: string
-): string {
-  const msg = rawMessage.trim();
-  const lower = msg.toLowerCase();
-  const firstName = userName.trim().split(/\s+/)[0] || "there";
+Response Style:
+- Respond concisely, clearly, and warmly.`;
 
-  // Greetings
-  if (/^(hi+|hello+|hey+|hiee+|yo|hola|namaste|good\s*(morning|afternoon|evening))[\s!?.]*$/i.test(msg)) {
-    return `Hey ${firstName}! ☀️ I'm Hiee, your AI assistant. Ask me to draft messages, brainstorm ideas, solve quick math, or help you navigate Hiee!. What's on your mind?`;
-  }
-
-  // Identity / capabilities
-  if (
-    /\b(who are you|what is your name|your name|what can you do|help me|capabilities)\b/i.test(
-      lower
-    )
-  ) {
-    return `I'm Hiee ☀️ — your built-in AI companion right inside Hiee!.\n\nHere's what I can help with:\n• Drafting replies, birthday wishes, emails, or captions\n• Brainstorming ideas for plans, gifts, or projects\n• Quick math & unit conversions\n• Tips for using Hiee! (calls, themes, status notes, and contacts)\n\nJust type whatever you need!`;
-  }
-
-  // How are you
-  if (/\bhow are you\b/i.test(lower)) {
-    return `Shining bright and ready to help, ${firstName}! ☀️ How's your day going?`;
-  }
-
-  // Thanks
-  if (/^(thanks|thank you|thx|ty|appreciate it)[\s!.]*$/i.test(lower)) {
-    return `Anytime, ${firstName}! ☀️ Let me know if you need anything else.`;
-  }
-
-  // Date / time
-  if (/\b(what time|current time|time is it|what day|today'?s date|what'?s the date)\b/i.test(lower)) {
-    const now = new Date();
-    return `Right now it's ${now.toLocaleTimeString([], {
-      hour: "numeric",
-      minute: "2-digit",
-    })} on ${now.toLocaleDateString([], {
-      weekday: "long",
-      month: "long",
-      day: "numeric",
-      year: "numeric",
-    })}.`;
-  }
-
-  // Safe math expression
-  const mathCandidate = msg
-    .replace(/^(what is|calculate|solve|compute)\s+/i, "")
-    .replace(/[?=]+$/g, "")
-    .trim();
-  const mathResult = safeEvalMath(mathCandidate);
-  if (mathResult !== null) {
-    const formatted = Number.isInteger(mathResult)
-      ? mathResult.toString()
-      : Number(mathResult.toFixed(6)).toString();
-    return `${mathCandidate} = **${formatted}**`;
-  }
-
-  // App guidance
-  if (/\b(theme|dark mode|wallpaper|call|video call|status|contact|bookmark|pin)\b/i.test(lower) && /\b(how|where|hiee|app|chat)\b/i.test(lower)) {
-    return `Here are quick shortcuts in Hiee!:\n• **Themes:** Open the 3-dot menu (top right) → **Themes** to switch between Daylight, Midnight, and custom accents.\n• **Calls:** Tap the phone/video icon in any chat header, or open the **Call** tab in the bottom dock.\n• **Status:** Open the **Status** tab to view updates or tap **+** to update your note.\n• **People:** Tap **People** or the **+** button next to the dock to save a new contact.`;
-  }
-
-  // Drafts & writing requests
-  if (/\b(birthday|bday)\b/i.test(lower) && /\b(wish|message|text|write|draft|note)\b/i.test(lower)) {
-    return `Here are 3 birthday message options you can copy & send:\n\n1. "Happy Birthday! 🎉 Wishing you a year filled with good health, laughs, and everything you've been hoping for!"\n2. "Hiee! Happy Birthday! 🥳 Hope your day is as awesome as you are—let's celebrate soon!"\n3. "Warmest birthday wishes! ☀️ May this year bring new adventures and bright moments."`;
-  }
-
-  if (/\b(draft|write|reply|respond|apologize|sorry|invite|caption|email|message)\b/i.test(lower)) {
-    if (/\b(sorry|apologize|apology|late)\b/i.test(lower)) {
-      return `Here's a polite message you can send:\n\n"Hey! Really sorry for the delay—things got hectic on my end. Thanks for being patient with me. Are you free to catch up shortly?"`;
-    }
-    if (/\b(friendly reply|reply)\b/i.test(lower)) {
-      return `Here are a couple of warm, natural replies:\n\n• "Hey! Thanks for reaching out 😊 That sounds great—count me in!"\n• "Got it, thank you! Let me check my schedule and get right back to you."`;
-    }
-    if (/\b(weekend|idea|plan|hangout)\b/i.test(lower)) {
-      return `Here are 5 fun weekend ideas:\n1. Sunset walk + street food or a cozy café\n2. Movie night with homemade snacks\n3. Visit a local museum, market, or park\n4. Try a new recipe together\n5. Board games or a long scenic drive with a good playlist`;
-    }
-    return `Here's a clean draft you can customize:\n\n"Hey! Just wanted to check in and share a quick update regarding ${msg.replace(/^(draft|write|create)\s+(a|an|the)?\s*/i, "").slice(0, 80)}. Let me know what you think!"\n\nWant it more casual, shorter, or more formal?`;
-  }
-
-  if (/\b(weekend|ideas?|brainstorm)\b/i.test(lower)) {
-    return `Here are 5 quick ideas to get started:\n1. Coffee catch-up & a walk in a new neighborhood\n2. Cozy movie marathon with themed snacks\n3. Mini photo walk or sunset picnic\n4. Try a brand-new restaurant or cook-off at home\n5. Unplug for an afternoon with a good book or playlist`;
-  }
-
-  if (/\b(joke|funny|laugh)\b/i.test(lower)) {
-    return `Why do programmers prefer dark mode? 🌙\nBecause light attracts bugs! 😄`;
-  }
-
-  // Follow-up tone adjustments using previous assistant turn
-  const lastAssistant = [...history].reverse().find((h) => h.role === "assistant");
-  if (lastAssistant && /\b(shorter|short|brief|casual|formal|another)\b/i.test(lower)) {
-    if (/\b(shorter|short|brief)\b/i.test(lower)) {
-      return `Shorter version:\n"Hey! Quick heads-up—would love to catch up soon. Let me know when works for you!"`;
-    }
-    if (/\bformal\b/i.test(lower)) {
-      return `More formal version:\n"Hello, thank you for your message. Please let me know a convenient time to connect and discuss further. Best regards."`;
-    }
-  }
-
-  return `Got it, ${firstName}! ☀️ Here's a quick take on "${msg.slice(0, 120)}":\n\nI'm running in built-in Hiee assistant mode right now, so I'm great at drafting messages, quick math, brainstorming ideas, and Hiee! tips. Tell me what tone or result you want (for example: "Draft a reply...", "Give me 5 ideas for...", or "Calculate 18% of 240"), and I'll help right away!`;
-}
-
-async function callGeminiIfConfigured(
-  message: string,
-  history: AiHistoryMessage[]
-): Promise<string | null> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-
-  const contents = [
-    ...history.slice(-10).map((item) => ({
-      role: item.role === "assistant" ? "model" : "user",
-      parts: [{ text: item.text }],
-    })),
-    { role: "user", parts: [{ text: message }] },
-  ];
-
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-      apiKey
-    )}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: HIEE_SYSTEM_PROMPT }] },
-        contents,
-        generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 600,
-        },
-      }),
-    }
+function isSimpleCreatorQuestion(msg: string): boolean {
+  const lower = msg.trim().toLowerCase();
+  if (msg.length > 90) return false;
+  return /^(who\s+(made|created|built|developed|coded|designed|owns|invented)\s+(you|u|this|hiee!?|the\s+(app|bot|chatbot))|who('?s|\s+is)\s+(your|the)\s+(creator|maker|developer|author|owner|founder)|your\s+(creator|maker|developer|owner))\b[\s?!.]*$/i.test(
+    lower
   );
+}
 
-  if (!response.ok) return null;
-  const data = (await response.json().catch(() => null)) as {
-    candidates?: Array<{
-      content?: { parts?: Array<{ text?: string }> };
-    }>;
-  } | null;
+interface GeminiInteractionStep {
+  type?: string;
+  content?: Array<{ type?: string; text?: string }>;
+}
 
-  const text = data?.candidates?.[0]?.content?.parts
-    ?.map((p) => p.text ?? "")
+interface GeminiInteractionOutput {
+  type?: string;
+  text?: string;
+}
+
+interface GeminiInteractionResponse {
+  id?: string;
+  model?: string;
+  steps?: GeminiInteractionStep[];
+  outputs?: GeminiInteractionOutput[];
+  error?: {
+    message?: string;
+    code?: string;
+  };
+}
+
+function extractInteractionText(
+  data: GeminiInteractionResponse | null
+): string | null {
+  if (!data) return null;
+
+  const stepTexts = (data.steps ?? [])
+    .filter((step) => step.type === "model_output" || !step.type)
+    .flatMap((step) => step.content ?? [])
+    .filter((part) => part.type === "text" || typeof part.text === "string")
+    .map((part) => part.text ?? "")
     .join("")
     .trim();
 
-  return text || null;
+  if (stepTexts) return stepTexts;
+
+  const outputTexts = (data.outputs ?? [])
+    .filter((out) => out.type === "text" || typeof out.text === "string")
+    .map((out) => out.text ?? "")
+    .join("")
+    .trim();
+
+  return outputTexts || null;
 }
 
-async function callOpenAiIfConfigured(
+function buildConversationInput(
   message: string,
   history: AiHistoryMessage[]
-): Promise<string | null> {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) return null;
+): string {
+  if (history.length === 0) return message;
+  const recent = history
+    .slice(-6)
+    .map(
+      (item) =>
+        `${item.role === "assistant" ? "Assistant" : "User"}: ${item.text}`
+    )
+    .join("\n");
+  return `Conversation history:\n${recent}\n\nUser: ${message}`;
+}
 
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+async function postHydrogenInteraction(
+  apiKey: string,
+  payload: Record<string, unknown>
+): Promise<Response | null> {
+  return fetch(HYDROGEN_INTERACTIONS_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
+      "x-goog-api-key": apiKey,
     },
-    body: JSON.stringify({
-      model: "gpt-4o-mini",
-      temperature: 0.7,
-      max_tokens: 600,
-      messages: [
-        { role: "system", content: HIEE_SYSTEM_PROMPT },
-        ...history.slice(-10).map((item) => ({
-          role: item.role,
-          content: item.text,
-        })),
-        { role: "user", content: message },
-      ],
-    }),
-  });
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000),
+  }).catch(() => null);
+}
 
-  if (!response.ok) return null;
-  const data = (await response.json().catch(() => null)) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  } | null;
+async function callHydrogenAi(
+  message: string,
+  history: AiHistoryMessage[],
+  previousInteractionId?: string | null
+): Promise<{
+  reply?: string;
+  interactionId?: string | null;
+  model?: string;
+  error?: string;
+  status?: number;
+}> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return { error: "GEMINI_API_KEY is not configured.", status: 500 };
+  }
 
-  const text = data?.choices?.[0]?.message?.content?.trim();
-  return text || null;
+  const model = process.env.GEMINI_MODEL?.trim() || HYDROGEN_MODEL;
+  const usePreviousId = Boolean(previousInteractionId);
+  const payload: Record<string, unknown> = {
+    model,
+    system_instruction: HIEE_SYSTEM_PROMPT,
+    input: usePreviousId ? message : buildConversationInput(message, history),
+  };
+  if (usePreviousId && previousInteractionId) {
+    payload.previous_interaction_id = previousInteractionId;
+  }
+
+  let response = await postHydrogenInteraction(apiKey, payload);
+
+  // Retry without previous_interaction_id if the previous ID expired or was rejected.
+  if (
+    response &&
+    usePreviousId &&
+    response.status >= 400 &&
+    response.status < 500
+  ) {
+    response = await postHydrogenInteraction(apiKey, {
+      model,
+      system_instruction: HIEE_SYSTEM_PROMPT,
+      input: buildConversationInput(message, history),
+    });
+  }
+
+  if (!response) {
+    return {
+      error: "Could not reach Gemini Hydrogen right now. Please try again.",
+      status: 502,
+    };
+  }
+
+  const data = (await response
+    .json()
+    .catch(() => null)) as GeminiInteractionResponse | null;
+
+  if (!response.ok) {
+    return {
+      error:
+        data?.error?.message?.trim() ||
+        "Gemini Hydrogen is temporarily unavailable. Please try again in a moment.",
+      status: response.status,
+    };
+  }
+
+  const text = extractInteractionText(data);
+  if (!text) {
+    return {
+      error: "Gemini Hydrogen returned an empty response. Please try again.",
+      status: 502,
+    };
+  }
+
+  return {
+    reply: text,
+    interactionId: data?.id ?? null,
+    model: data?.model ?? model,
+  };
 }
 
 export async function POST(request: Request) {
@@ -280,10 +201,16 @@ export async function POST(request: Request) {
     const body = (await request.json().catch(() => null)) as {
       message?: unknown;
       history?: unknown;
+      previousInteractionId?: unknown;
     } | null;
 
     const message =
       typeof body?.message === "string" ? body.message.trim() : "";
+    const previousInteractionId =
+      typeof body?.previousInteractionId === "string" &&
+        body.previousInteractionId.trim()
+        ? body.previousInteractionId.trim()
+        : null;
 
     if (!message) {
       return NextResponse.json(
@@ -294,24 +221,44 @@ export async function POST(request: Request) {
 
     const history: AiHistoryMessage[] = Array.isArray(body?.history)
       ? body.history
-          .filter(
-            (item): item is AiHistoryMessage =>
-              Boolean(item) &&
-              typeof item === "object" &&
-              ((item as AiHistoryMessage).role === "user" ||
-                (item as AiHistoryMessage).role === "assistant") &&
-              typeof (item as AiHistoryMessage).text === "string"
-          )
-          .slice(-12)
+        .filter(
+          (item): item is AiHistoryMessage =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            ((item as AiHistoryMessage).role === "user" ||
+              (item as AiHistoryMessage).role === "assistant") &&
+            typeof (item as AiHistoryMessage).text === "string"
+        )
+        .slice(-12)
       : [];
 
-    const reply =
-      (await callGeminiIfConfigured(message, history)) ??
-      (await callOpenAiIfConfigured(message, history)) ??
-      generateBuiltInHieeReply(message, history, currentUser.name);
+    if (isSimpleCreatorQuestion(message)) {
+      return NextResponse.json({
+        reply:
+          "I was created by **Papan Namasudra**! ☀️ He built both **Hiee!** and me (**Hiee** AI).",
+        interactionId: previousInteractionId,
+        model: HYDROGEN_MODEL,
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    const result = await callHydrogenAi(
+      message,
+      history,
+      previousInteractionId
+    );
+
+    if (!result.reply) {
+      return NextResponse.json(
+        { error: result.error || "Gemini Hydrogen is unavailable right now." },
+        { status: result.status || 503 }
+      );
+    }
 
     return NextResponse.json({
-      reply,
+      reply: result.reply,
+      interactionId: result.interactionId ?? null,
+      model: result.model ?? HYDROGEN_MODEL,
       createdAt: new Date().toISOString(),
     });
   } catch (err) {

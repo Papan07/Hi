@@ -2,6 +2,7 @@ import { io } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getAvatarGradient, getInitials } from "@/lib/chat/avatar";
+import { resolveAvatarUrls } from "@/lib/chat/avatar-server";
 import { emitToUser, isUserOnline } from "@/lib/chat/realtime";
 
 export { getAvatarGradient, getInitials };
@@ -33,6 +34,7 @@ export interface SerializedMessage {
   attachmentType?: string | null;
   attachmentUrl?: string | null;
   attachmentDuration?: number | null;
+  attachmentSize?: number | null;
 }
 
 export interface SerializedThread {
@@ -44,6 +46,7 @@ export interface SerializedThread {
   handle: string;
   initials: string;
   avatarBg: string;
+  avatarUrl?: string | null;
   verified: boolean;
   statusText: string;
   noteText?: string | null;
@@ -64,6 +67,7 @@ export interface ChatDirectoryUser {
   email: string;
   phoneNumber: string | null;
   statusNote: string | null;
+  avatarUrl?: string | null;
 }
 
 export function orderedUserPair(idA: string, idB: string): [string, string] {
@@ -190,7 +194,14 @@ export function serializeMessage(
     attachmentLabel: deletedForEveryone ? null : msg.attachmentLabel,
     attachmentType: deletedForEveryone ? null : msg.attachmentType,
     attachmentUrl: deletedForEveryone ? null : msg.attachmentUrl,
-    attachmentDuration: deletedForEveryone ? null : msg.attachmentDuration,
+    attachmentDuration:
+      !deletedForEveryone && msg.attachmentType !== "file"
+        ? msg.attachmentDuration
+        : null,
+    attachmentSize:
+      !deletedForEveryone && msg.attachmentType === "file"
+        ? msg.attachmentDuration
+        : null,
   };
 }
 
@@ -306,8 +317,11 @@ export async function listUserConversations(
   const pinnedIds = conversations
     .map((c) => c.pinnedMessageId)
     .filter((id): id is string => Boolean(id));
+  const peerIds = conversations
+    .filter((c) => c.userAId !== c.userBId)
+    .map((c) => (c.userAId === currentUserId ? c.userBId : c.userAId));
 
-  const [unreadGroups, pinnedMessages] = await Promise.all([
+  const [unreadGroups, pinnedMessages, avatarMap] = await Promise.all([
     conversationIds.length > 0
       ? prisma.message.groupBy({
           by: ["conversationId"],
@@ -325,6 +339,7 @@ export async function listUserConversations(
           select: { id: true, body: true },
         })
       : [],
+    resolveAvatarUrls(peerIds),
   ]);
 
   const unreadMap = new Map(
@@ -353,6 +368,7 @@ export async function listUserConversations(
       avatarBg: isSelf
         ? "from-[#8B2B58] to-[#5A1C46]"
         : getAvatarGradient(peer.id),
+      avatarUrl: isSelf ? null : (avatarMap.get(peer.id) ?? null),
       verified: true,
       statusText: isSelf ? "your private notes" : "active on Hiee!",
       noteText: isSelf ? null : peer.statusNote,

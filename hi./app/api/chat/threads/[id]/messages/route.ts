@@ -48,6 +48,7 @@ export async function POST(
       attachmentType?: unknown;
       attachmentUrl?: unknown;
       attachmentDuration?: unknown;
+      attachmentSize?: unknown;
     } | null;
 
     const text = typeof payload?.text === "string" ? payload.text.trim() : "";
@@ -73,10 +74,15 @@ export async function POST(
         ? payload.attachmentUrl.trim().slice(0, 256)
         : null;
     const attachmentDuration =
-      typeof payload?.attachmentDuration === "number" &&
-      Number.isFinite(payload.attachmentDuration)
-        ? Math.min(3600, Math.max(0, Math.round(payload.attachmentDuration)))
-        : null;
+      attachmentType === "file"
+        ? typeof payload?.attachmentSize === "number" &&
+          Number.isFinite(payload.attachmentSize)
+          ? Math.min(100 * 1024 * 1024, Math.max(0, Math.round(payload.attachmentSize)))
+          : null
+        : typeof payload?.attachmentDuration === "number" &&
+            Number.isFinite(payload.attachmentDuration)
+          ? Math.min(3600, Math.max(0, Math.round(payload.attachmentDuration)))
+          : null;
 
     if (!text && !attachmentLabel && !attachmentUrl) {
       throw new AuthFlowError("Message cannot be empty.", 400);

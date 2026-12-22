@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { ChatWorkspace } from "@/components/chat/chat-workspace";
 import { getCurrentUser } from "@/lib/auth/session";
+import { resolveAvatarUrl } from "@/lib/chat/avatar-server";
 import {
   getConversationMessages,
   listUserConversations,
@@ -13,7 +14,10 @@ export async function ChatGate() {
     redirect("/login");
   }
 
-  const threads = await listUserConversations(user.id);
+  const [threads, avatarUrl] = await Promise.all([
+    listUserConversations(user.id),
+    resolveAvatarUrl(user.id),
+  ]);
   const firstThreadId = threads[0]?.id ?? null;
   const initialMessages = firstThreadId
     ? (await getConversationMessages(firstThreadId, user.id)).messages
@@ -27,6 +31,7 @@ export async function ChatGate() {
         name: user.name,
         email: user.email,
         phoneNumber: user.phoneNumber,
+        avatarUrl,
       }}
       initialStatusNote={user.statusNote}
       initialThreads={threads}

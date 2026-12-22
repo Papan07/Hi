@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { AvatarContent } from "@/components/chat/user-avatar";
 import { getAvatarGradient } from "@/lib/chat/avatar";
 import type { SerializedThread } from "@/lib/chat/server";
 
@@ -12,6 +13,7 @@ export interface CallLogEntry {
   handle: string;
   initials: string;
   avatarBg: string;
+  avatarUrl?: string | null;
   direction: "incoming" | "outgoing" | "missed";
   callType: "audio" | "video";
   timeLabel: string;
@@ -49,12 +51,16 @@ export function ChatCallsPanel({
   const mergedEntries: Array<
     CallLogEntry & { isCallableContact?: boolean; thread?: SerializedThread }
   > = [
-      ...callLogs.map((entry) => ({
-        ...entry,
-        thread: directThreads.find(
+      ...callLogs.map((entry) => {
+        const matchedThread = directThreads.find(
           (t) => t.peerId === entry.peerId || t.id === entry.threadId
-        ),
-      })),
+        );
+        return {
+          ...entry,
+          avatarUrl: matchedThread?.avatarUrl ?? entry.avatarUrl ?? null,
+          thread: matchedThread,
+        };
+      }),
       ...(filter === "all"
         ? directThreads
           .filter((t) => !loggedPeerIds.has(t.peerId))
@@ -66,6 +72,7 @@ export function ChatCallsPanel({
             handle: t.handle,
             initials: t.initials,
             avatarBg: t.avatarBg || getAvatarGradient(t.peerId),
+            avatarUrl: t.avatarUrl ?? null,
             direction: "outgoing" as const,
             callType: "video" as const,
             timeLabel: onlineUserIds.has(t.peerId) ? "Online" : t.handle,
@@ -113,9 +120,8 @@ export function ChatCallsPanel({
     <>
       {/* Column 2: Calls List Card */}
       <section
-        className={`relative flex h-full w-full shrink-0 flex-col overflow-hidden bg-[var(--chat-panel-bg,var(--chat-bg))] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:w-[256px] md:rounded-[26px] lg:w-[295px] xl:w-[345px] ${
-          showMobileDetail ? "hidden md:flex" : "flex"
-        }`}
+        className={`relative flex h-full w-full shrink-0 flex-col overflow-hidden bg-[var(--chat-panel-bg,var(--chat-bg))] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:w-[256px] md:rounded-[26px] lg:w-[295px] xl:w-[345px] ${showMobileDetail ? "hidden md:flex" : "flex"
+          }`}
       >
         {/* Header Row: "Calls" + All / Missed pills */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-5 pb-3 sm:px-5">
@@ -212,7 +218,11 @@ export function ChatCallsPanel({
                     <div
                       className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${entry.avatarBg} text-xs font-bold text-[#232234]`}
                     >
-                      {entry.initials}
+                      <AvatarContent
+                        avatarUrl={entry.avatarUrl}
+                        name={entry.name}
+                        initials={entry.initials}
+                      />
                     </div>
                     <div className="min-w-0">
                       <p
@@ -350,7 +360,11 @@ export function ChatCallsPanel({
                           : "group-hover:scale-105"
                         }`}
                     >
-                      {contact.initials}
+                      <AvatarContent
+                        avatarUrl={contact.avatarUrl}
+                        name={contact.name}
+                        initials={contact.initials}
+                      />
                     </div>
                     <span
                       className={`max-w-16 truncate text-xs ${selected

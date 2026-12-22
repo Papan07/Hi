@@ -1,18 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { DocumentTypeIcon } from "@/components/chat/document-attachment";
+import { formatFileSize, getFileExtension } from "@/lib/chat/media-types";
 
 interface MediaPreviewModalProps {
   file: File | null;
   sending: boolean;
   onClose: () => void;
   onSend: (file: File, caption: string) => Promise<void>;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function MediaPreviewModal({
@@ -44,6 +40,8 @@ export function MediaPreviewModal({
   const isImage = file.type.startsWith("image/");
   const isVideo = file.type.startsWith("video/");
   const isAudio = file.type.startsWith("audio/");
+  const ext = getFileExtension(file.name);
+  const formattedSize = formatFileSize(file.size) || `${file.size} B`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md">
@@ -51,10 +49,10 @@ export function MediaPreviewModal({
         <div className="flex items-center justify-between border-b border-[var(--chat-border)] px-5 py-3.5">
           <div className="min-w-0 pr-3">
             <h2 className="truncate text-base font-bold text-[var(--chat-text)]">
-              Send Media
+              {isImage || isVideo || isAudio ? "Send Media" : "Send Document"}
             </h2>
             <p className="truncate text-xs text-[var(--chat-text-muted)]">
-              {file.name} · {formatBytes(file.size)}
+              {file.name} · {formattedSize}
             </p>
           </div>
           <button
@@ -87,25 +85,13 @@ export function MediaPreviewModal({
               <audio src={previewUrl} controls className="w-full" />
             </div>
           ) : (
-            <div className="flex flex-col items-center gap-2 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] px-6 py-6 text-center">
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                className="h-9 w-9 text-[var(--chat-accent-soft)]"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-              </svg>
+            <div className="flex flex-col items-center gap-2.5 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] px-7 py-6 text-center">
+              <DocumentTypeIcon ext={ext} className="h-14 w-12" />
               <p className="max-w-xs truncate text-sm font-semibold text-[var(--chat-text)]">
                 {file.name}
               </p>
               <p className="text-xs text-[var(--chat-text-muted)]">
-                {formatBytes(file.size)}
+                {formattedSize}
               </p>
             </div>
           )}

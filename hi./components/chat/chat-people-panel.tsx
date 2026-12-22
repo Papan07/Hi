@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AvatarContent } from "@/components/chat/user-avatar";
 import { getAvatarGradient, getInitials } from "@/lib/chat/avatar";
 import {
   buildSavedContactRecord,
@@ -175,6 +176,7 @@ export function ChatPeoplePanel({
       username: string | null;
       phoneNumber: string | null;
       statusNote: string | null;
+      avatarUrl: string | null;
       isRegistered: boolean;
     }> = [
       ...users.map((u) => {
@@ -185,6 +187,7 @@ export function ChatPeoplePanel({
           username: u.username,
           phoneNumber: u.phoneNumber,
           statusNote: u.statusNote,
+          avatarUrl: u.avatarUrl ?? null,
           isRegistered: true,
         };
       }),
@@ -209,6 +212,7 @@ export function ChatPeoplePanel({
           statusNote: sc.matchedUserId
             ? "Saved contact on Hiee!"
             : "Saved contact (not on Hiee! yet)",
+          avatarUrl: null,
           isRegistered: Boolean(sc.matchedUserId),
         })),
     ];
@@ -304,9 +308,8 @@ export function ChatPeoplePanel({
     <>
       {/* Middle Column: People Directory Card */}
       <section
-        className={`relative flex h-full w-full flex-col overflow-hidden bg-[var(--chat-panel-bg,var(--chat-bg))] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:flex-1 md:rounded-[26px] ${
-          showMobileAddContact ? "hidden md:flex" : "flex"
-        }`}
+        className={`relative flex h-full w-full flex-col overflow-hidden bg-[var(--chat-panel-bg,var(--chat-bg))] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:flex-1 md:rounded-[26px] ${showMobileAddContact ? "hidden md:flex" : "flex"
+          }`}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 pt-5 pb-3">
@@ -337,11 +340,10 @@ export function ChatPeoplePanel({
               onSetShowMobileAddContact(true);
               setTimeout(() => firstNameRef.current?.focus(), 60);
             }}
-            className={`flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-sm font-semibold transition ${
-              appMode === "dark"
-                ? "bg-[#2C3325] text-[#F1F5DC] hover:bg-[#353D2C]"
-                : "bg-[#EAECC9] text-[#232234] hover:bg-[#E0E3B9]"
-            }`}
+            className={`flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-sm font-semibold transition ${appMode === "dark"
+              ? "bg-[#2C3325] text-[#F1F5DC] hover:bg-[#353D2C]"
+              : "bg-[#EAECC9] text-[#232234] hover:bg-[#E0E3B9]"
+              }`}
           >
             <span className="text-base leading-none font-bold">+</span>
             <span>New contact</span>
@@ -350,11 +352,10 @@ export function ChatPeoplePanel({
           <button
             type="button"
             onClick={() => setGroupOpen(true)}
-            className={`flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-sm font-semibold transition ${
-              appMode === "dark"
-                ? "bg-[#382926] text-[#F7E4DC] hover:bg-[#44322E]"
-                : "bg-[#F4D9CD] text-[#232234] hover:bg-[#ECCBC0]"
-            }`}
+            className={`flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-sm font-semibold transition ${appMode === "dark"
+              ? "bg-[#382926] text-[#F7E4DC] hover:bg-[#44322E]"
+              : "bg-[#F4D9CD] text-[#232234] hover:bg-[#ECCBC0]"
+              }`}
           >
             <svg
               aria-hidden="true"
@@ -377,11 +378,10 @@ export function ChatPeoplePanel({
           <button
             type="button"
             onClick={() => void handleCopyInviteLink()}
-            className={`flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left text-sm font-semibold transition ${
-              appMode === "dark"
-                ? "bg-[#243144] text-[#DFEAF8] hover:bg-[#2C3C54]"
-                : "bg-[#CBD9EE] text-[#232234] hover:bg-[#BDD0EB]"
-            }`}
+            className={`flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left text-sm font-semibold transition ${appMode === "dark"
+              ? "bg-[#243144] text-[#DFEAF8] hover:bg-[#2C3C54]"
+              : "bg-[#CBD9EE] text-[#232234] hover:bg-[#BDD0EB]"
+              }`}
           >
             <span className="flex items-center gap-3">
               <svg
@@ -447,7 +447,11 @@ export function ChatPeoplePanel({
                           <div
                             className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarGradient(person.id)} text-xs font-bold text-[#232234]`}
                           >
-                            {getInitials(person.name)}
+                            <AvatarContent
+                              avatarUrl={person.avatarUrl}
+                              name={person.name}
+                              initials={getInitials(person.name)}
+                            />
                             {isOnline && (
                               <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[var(--chat-panel-bg,#FFFFFF)] bg-[#36C575]" />
                             )}
@@ -460,11 +464,10 @@ export function ChatPeoplePanel({
                               {person.statusNote
                                 ? person.statusNote
                                 : person.username
-                                  ? `@${person.username}${
-                                      person.phoneNumber
-                                        ? ` · ${person.phoneNumber}`
-                                        : ""
-                                    }`
+                                  ? `@${person.username}${person.phoneNumber
+                                    ? ` · ${person.phoneNumber}`
+                                    : ""
+                                  }`
                                   : person.phoneNumber || "Active on Hiee!"}
                             </p>
                             {isSearching && person.isRegistered && (
@@ -523,9 +526,8 @@ export function ChatPeoplePanel({
 
       {/* Right Column: Add New Contact White Card (matching design/people.png) */}
       <section
-        className={`relative flex h-full w-full flex-col overflow-y-auto bg-[var(--chat-panel-bg,var(--chat-bg))] text-[var(--chat-text)] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:flex-1 md:rounded-[26px] ${
-          showMobileAddContact ? "flex" : "hidden md:flex"
-        }`}
+        className={`relative flex h-full w-full flex-col overflow-y-auto bg-[var(--chat-panel-bg,var(--chat-bg))] text-[var(--chat-text)] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:flex-1 md:rounded-[26px] ${showMobileAddContact ? "flex" : "hidden md:flex"
+          }`}
       >
         <div className="relative z-10 flex w-full flex-col px-6 py-6 sm:px-8 sm:py-7">
           {/* Mobile back button */}
@@ -573,17 +575,22 @@ export function ChatPeoplePanel({
               />
             ) : (
               <div
-                className={`flex h-12 w-12 items-center justify-center rounded-full text-sm font-bold ${
-                  effectiveMatchedUser
-                    ? `bg-gradient-to-br ${getAvatarGradient(effectiveMatchedUser.id)} text-[#232234]`
-                    : appMode === "dark"
-                      ? "bg-[#2C3325] text-[#F1F5DC]"
-                      : "bg-[#DEE1B9] text-[#232234]"
-                }`}
+                className={`flex h-12 w-12 items-center justify-center rounded-full text-sm font-bold ${effectiveMatchedUser
+                  ? `bg-gradient-to-br ${getAvatarGradient(effectiveMatchedUser.id)} text-[#232234]`
+                  : appMode === "dark"
+                    ? "bg-[#2C3325] text-[#F1F5DC]"
+                    : "bg-[#DEE1B9] text-[#232234]"
+                  }`}
               >
-                {effectiveMatchedUser
-                  ? getInitials(effectiveMatchedUser.name)
-                  : "+"}
+                {effectiveMatchedUser ? (
+                  <AvatarContent
+                    avatarUrl={effectiveMatchedUser.avatarUrl}
+                    name={effectiveMatchedUser.name}
+                    initials={getInitials(effectiveMatchedUser.name)}
+                  />
+                ) : (
+                  "+"
+                )}
               </div>
             )}
 
@@ -719,7 +726,11 @@ export function ChatPeoplePanel({
                       <div
                         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarGradient(effectiveMatchedUser.id)} text-xs font-bold text-[#232234]`}
                       >
-                        {getInitials(effectiveMatchedUser.name)}
+                        <AvatarContent
+                          avatarUrl={effectiveMatchedUser.avatarUrl}
+                          name={effectiveMatchedUser.name}
+                          initials={getInitials(effectiveMatchedUser.name)}
+                        />
                       </div>
                       <div className="min-w-0">
                         <p className="truncate text-xs font-bold text-[var(--chat-text)]">
@@ -809,11 +820,10 @@ export function ChatPeoplePanel({
 
           {/* Bottom Olive Invite Card matching Mockup */}
           <div
-            className={`mt-6 rounded-2xl p-4 ${
-              appMode === "dark"
-                ? "border border-[var(--chat-border)] bg-[#2C3325] text-[#F1F5DC]"
-                : "bg-[#EAECC9] text-[#232234]"
-            }`}
+            className={`mt-6 rounded-2xl p-4 ${appMode === "dark"
+              ? "border border-[var(--chat-border)] bg-[#2C3325] text-[#F1F5DC]"
+              : "bg-[#EAECC9] text-[#232234]"
+              }`}
           >
             <p className="text-xs font-bold">Not on Hiee! yet?</p>
             <p className="mt-0.5 text-xs opacity-80">
@@ -822,11 +832,10 @@ export function ChatPeoplePanel({
             <button
               type="button"
               onClick={() => void handleCopyInviteLink()}
-              className={`mt-3 inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition ${
-                appMode === "dark"
-                  ? "bg-[#3A4331] text-[#F1F5DC] hover:bg-[#46513B]"
-                  : "bg-[#DCE0BC] text-[#232234] hover:bg-[#CFD5AC]"
-              }`}
+              className={`mt-3 inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition ${appMode === "dark"
+                ? "bg-[#3A4331] text-[#F1F5DC] hover:bg-[#46513B]"
+                : "bg-[#DCE0BC] text-[#232234] hover:bg-[#CFD5AC]"
+                }`}
             >
               <svg
                 aria-hidden="true"
@@ -892,17 +901,20 @@ export function ChatPeoplePanel({
                         return next;
                       })
                     }
-                    className={`flex w-full items-center justify-between rounded-2xl px-3 py-2 text-left transition ${
-                      checked
-                        ? "bg-[var(--chat-surface-strong)]"
-                        : "bg-[var(--chat-surface)] hover:bg-[var(--chat-surface-hover)]"
-                    }`}
+                    className={`flex w-full items-center justify-between rounded-2xl px-3 py-2 text-left transition ${checked
+                      ? "bg-[var(--chat-surface-strong)]"
+                      : "bg-[var(--chat-surface)] hover:bg-[var(--chat-surface-hover)]"
+                      }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <div
                         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarGradient(person.id)} text-xs font-bold text-[#232234]`}
                       >
-                        {getInitials(person.name)}
+                        <AvatarContent
+                          avatarUrl={person.avatarUrl}
+                          name={person.name}
+                          initials={getInitials(person.name)}
+                        />
                       </div>
                       <div className="min-w-0">
                         <p className="truncate text-xs font-bold text-[var(--chat-text)]">
@@ -916,11 +928,10 @@ export function ChatPeoplePanel({
                       </div>
                     </div>
                     <span
-                      className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
-                        checked
-                          ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)]"
-                          : "border border-[var(--chat-border)]"
-                      }`}
+                      className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${checked
+                        ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)]"
+                        : "border border-[var(--chat-border)]"
+                        }`}
                     >
                       {checked ? "✓" : ""}
                     </span>

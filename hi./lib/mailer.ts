@@ -11,8 +11,20 @@ function getSmtpConfig() {
   const port = Number(process.env.SMTP_PORT || "587");
   const secure = process.env.SMTP_SECURE === "true" || port === 465;
   const user = process.env.SMTP_USER?.trim();
-  const pass = process.env.SMTP_PASS?.trim();
-  const from = process.env.SMTP_FROM?.trim() || user;
+  const rawPass = process.env.SMTP_PASS?.trim();
+  const pass =
+    host === "smtp.gmail.com" && rawPass
+      ? rawPass.replace(/\s+/g, "")
+      : rawPass;
+  const rawFrom = process.env.SMTP_FROM?.trim();
+  const from =
+    rawFrom && rawFrom.includes("@")
+      ? rawFrom
+      : user
+        ? rawFrom
+          ? `${rawFrom} <${user}>`
+          : user
+        : undefined;
 
   if (
     !host ||

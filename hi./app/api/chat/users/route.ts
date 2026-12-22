@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { handleAuthRouteError } from "@/lib/auth/http";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getCurrentUser } from "@/lib/auth/session";
+import { resolveAvatarUrls } from "@/lib/chat/avatar-server";
 
 export async function GET(request: Request) {
   try {
@@ -29,7 +30,13 @@ export async function GET(request: Request) {
           statusNote: true,
         },
       });
-      return NextResponse.json({ users });
+      const avatarMap = await resolveAvatarUrls(users.map((u) => u.id));
+      return NextResponse.json({
+        users: users.map((u) => ({
+          ...u,
+          avatarUrl: avatarMap.get(u.id) ?? null,
+        })),
+      });
     }
 
     const orFilters: Record<string, unknown>[] = [
@@ -77,7 +84,13 @@ export async function GET(request: Request) {
       })
       .slice(0, 30);
 
-    return NextResponse.json({ users });
+    const avatarMap = await resolveAvatarUrls(users.map((u) => u.id));
+    return NextResponse.json({
+      users: users.map((u) => ({
+        ...u,
+        avatarUrl: avatarMap.get(u.id) ?? null,
+      })),
+    });
   } catch (err) {
     return handleAuthRouteError(err);
   }

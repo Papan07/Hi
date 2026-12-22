@@ -1,0 +1,13 @@
+{
+  "appId": "com.hiee.chat",
+  "appName": "Hiee!",
+  "webDir": "www",
+  "server": {
+    "url": "https://hi-delta-blond.vercel.app",
+    "cleartext": false,
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { AvatarContent } from "@/components/chat/user-avatar";
 import { getAvatarGradient, getInitials } from "@/lib/chat/avatar";
 import {
   buildSavedContactRecord,
@@ -240,9 +241,15 @@ export function MobileSaveContactModal({
                       : "bg-[#DEE1B9] text-[#232234]"
                 }`}
               >
-                {effectiveMatchedUser
-                  ? getInitials(effectiveMatchedUser.name)
-                  : "+"}
+                {effectiveMatchedUser ? (
+                  <AvatarContent
+                    avatarUrl={effectiveMatchedUser.avatarUrl}
+                    name={effectiveMatchedUser.name}
+                    initials={getInitials(effectiveMatchedUser.name)}
+                  />
+                ) : (
+                  "+"
+                )}
               </div>
             )}
 
@@ -370,7 +377,11 @@ export function MobileSaveContactModal({
                     <div
                       className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarGradient(effectiveMatchedUser.id)} text-xs font-bold text-[#232234]`}
                     >
-                      {getInitials(effectiveMatchedUser.name)}
+                      <AvatarContent
+                        avatarUrl={effectiveMatchedUser.avatarUrl}
+                        name={effectiveMatchedUser.name}
+                        initials={getInitials(effectiveMatchedUser.name)}
+                      />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-bold text-[var(--chat-text)]">

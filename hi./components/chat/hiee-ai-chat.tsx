@@ -10,10 +10,10 @@ export interface HieeAiMessage {
 }
 
 const STARTER_PROMPTS = [
+  "Who made you?",
+  "What can Hiee! do?",
   "Draft a friendly reply",
-  "Write a birthday message",
   "Give me 5 weekend ideas",
-  "What can you do?",
 ] as const;
 
 function createAiMessageId(): string {
@@ -106,7 +106,17 @@ export function HieeAiChat({
   onClose,
 }: HieeAiChatProps) {
   const storageKey = `hi_hiee_ai_chat_${userId}`;
+  const interactionStorageKey = `hi_hiee_ai_interaction_${userId}`;
   const firstName = userName.trim().split(/\s+/)[0] || "there";
+
+  const [interactionId, setInteractionId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return window.localStorage.getItem(interactionStorageKey);
+    } catch {
+      return null;
+    }
+  });
 
   const [messages, setMessages] = useState<HieeAiMessage[]>(() => {
     if (typeof window === "undefined") return [];
@@ -145,6 +155,18 @@ export function HieeAiChat({
   }, [messages, storageKey]);
 
   useEffect(() => {
+    try {
+      if (interactionId) {
+        window.localStorage.setItem(interactionStorageKey, interactionId);
+      } else {
+        window.localStorage.removeItem(interactionStorageKey);
+      }
+    } catch {
+      // Ignore storage write failures.
+    }
+  }, [interactionId, interactionStorageKey]);
+
+  useEffect(() => {
     if (!open) return;
     const timer = setTimeout(() => {
       endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -152,6 +174,15 @@ export function HieeAiChat({
     }, 80);
     return () => clearTimeout(timer);
   }, [open, messages.length, thinking]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, open]);
 
   if (!open) return null;
 
@@ -177,6 +208,7 @@ export function HieeAiChat({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: trimmed,
+          previousInteractionId: interactionId,
           history: messages.slice(-10).map((m) => ({
             role: m.role,
             text: m.text,
@@ -186,8 +218,13 @@ export function HieeAiChat({
 
       const data = (await response.json().catch(() => ({}))) as {
         reply?: string;
+        interactionId?: string | null;
         error?: string;
       };
+
+      if (response.ok && data.interactionId) {
+        setInteractionId(data.interactionId);
+      }
 
       const replyText =
         response.ok && data.reply
@@ -285,7 +322,10 @@ export function HieeAiChat({
           {messages.length > 0 && (
             <button
               type="button"
-              onClick={() => setMessages([])}
+              onClick={() => {
+                setMessages([]);
+                setInteractionId(null);
+              }}
               aria-label="Clear Hiee chat"
               title="New conversation"
               className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"

@@ -67,12 +67,17 @@ export async function uploadBufferToMediaBucket(
 }
 
 export async function createSignedMediaReadUrl(
-  filename: string
+  filename: string,
+  options?: { download?: string | boolean }
 ): Promise<string | null> {
   const admin = createAdminClient();
   const { data, error } = await admin.storage
     .from(CHAT_MEDIA_BUCKET)
-    .createSignedUrl(`chat/${filename}`, 3600);
+    .createSignedUrl(
+      `chat/${filename}`,
+      3600,
+      options?.download ? { download: options.download } : undefined
+    );
 
   if (error || !data?.signedUrl) {
     return null;

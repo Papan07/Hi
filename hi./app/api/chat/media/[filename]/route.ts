@@ -6,29 +6,23 @@ import { NextResponse } from "next/server";
 import { handleAuthRouteError } from "@/lib/auth/http";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getCurrentUser } from "@/lib/auth/session";
+import {
+  isSafeInlineExtension,
+  resolveMimeForExtension,
+  sanitizeDownloadFilename,
+} from "@/lib/chat/media-types";
 import { createSignedMediaReadUrl } from "@/lib/chat/storage";
 
 const LOCAL_UPLOAD_DIR = path.join(process.cwd(), "uploads", "chat");
 
-const EXT_TO_MIME: Record<string, string> = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-  gif: "image/gif",
-  avif: "image/avif",
-  mp4: "video/mp4",
-  webm: "video/webm",
-  mov: "video/quicktime",
-  ogg: "audio/ogg",
-  m4a: "audio/mp4",
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  aac: "audio/aac",
-  pdf: "application/pdf",
-  txt: "text/plain; charset=utf-8",
-  zip: "application/zip",
-};
+function buildContentDisposition(
+  dispositionType: "attachment" | "inline",
+  fileName: string
+): string {
+  const asciiFallback = fileName.replace(/[^\x20-\x7E]/g, "_").replace(/"/g, "'");
+  const encoded = encodeURIComponent(fileName);
+  return `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
 
 export async function GET(
   request: Request,
@@ -45,8 +39,20 @@ export async function GET(
       return NextResponse.json({ error: "Invalid file name." }, { status: 400 });
     }
 
+    const url = new URL(request.url);
+    const wantsDownload = url.searchParams.get("download") === "1";
+    const wantsInline = url.searchParams.get("inline") === "1";
+    const ext = path.extname(filename).replace(/^\./, "").toLowerCase();
+    const safeName = sanitizeDownloadFilename(
+      url.searchParams.get("name"),
+      ext || undefined
+    );
+
     // Prefer Supabase Storage CDN signed URL (works on Vercel + full Range playback).
-    const signedUrl = await createSignedMediaReadUrl(filename).catch(() => null);
+    const signedUrl = await createSignedMediaReadUrl(
+      filename,
+      wantsDownload ? { download: safeName } : undefined
+    ).catch(() => null);
     if (signedUrl) {
       return NextResponse.redirect(signedUrl, {
         status: 307,
@@ -63,10 +69,17 @@ export async function GET(
       return NextResponse.json({ error: "Media not found." }, { status: 404 });
     }
 
-    const ext = path.extname(filename).replace(/^\./, "").toLowerCase();
-    const contentType = EXT_TO_MIME[ext] || "application/octet-stream";
+    const contentType = resolveMimeForExtension(ext);
     const totalSize = fileStats.size;
     const rangeHeader = request.headers.get("range");
+    const allowInline = wantsInline && isSafeInlineExtension(ext);
+    const dispositionHeader = wantsDownload
+      ? buildContentDisposition("attachment", safeName)
+      : wantsInline
+        ? buildContentDisposition(allowInline ? "inline" : "attachment", safeName)
+        : !isSafeInlineExtension(ext)
+          ? buildContentDisposition("attachment", safeName)
+          : undefined;
 
     if (rangeHeader) {
       const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
@@ -87,6 +100,7 @@ export async function GET(
               "Content-Range": `bytes ${start}-${end}/${totalSize}`,
               "Accept-Ranges": "bytes",
               "Content-Length": String(chunkSize),
+              "X-Content-Type-Options": "nosniff",
               "Cache-Control": "private, max-age=31536000, immutable",
             },
           });
@@ -96,14 +110,20 @@ export async function GET(
 
     const nodeStream = createReadStream(fullPath);
     const webStream = Readable.toWeb(nodeStream) as ReadableStream;
+    const headers: Record<string, string> = {
+      "Content-Type": contentType,
+      "Accept-Ranges": "bytes",
+      "Content-Length": String(totalSize),
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, max-age=31536000, immutable",
+    };
+    if (dispositionHeader) {
+      headers["Content-Disposition"] = dispositionHeader;
+    }
+
     return new NextResponse(webStream, {
       status: 200,
-      headers: {
-        "Content-Type": contentType,
-        "Accept-Ranges": "bytes",
-        "Content-Length": String(totalSize),
-        "Cache-Control": "private, max-age=31536000, immutable",
-      },
+      headers,
     });
   } catch (err) {
     return handleAuthRouteError(err);

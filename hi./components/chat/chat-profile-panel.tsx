@@ -2,6 +2,7 @@
 
 import type { AuthUser } from "@/components/auth-portal";
 import { ChatTopMenu } from "@/components/chat/chat-top-menu";
+import { AvatarContent } from "@/components/chat/user-avatar";
 import type { SerializedMessage } from "@/lib/chat/server";
 
 interface ChatProfilePanelProps {
@@ -11,6 +12,8 @@ interface ChatProfilePanelProps {
   displaySubtitle: string;
   initials: string;
   avatarGradient: string;
+  avatarUrl?: string | null;
+  onViewAvatar?: (url: string) => void;
   isContactView: boolean;
   messageCount: number;
   chatCount: number;
@@ -44,6 +47,8 @@ export function ChatProfilePanel({
   displaySubtitle,
   initials,
   avatarGradient,
+  avatarUrl = null,
+  onViewAvatar,
   isContactView,
   messageCount,
   chatCount,
@@ -147,20 +152,29 @@ export function ChatProfilePanel({
                 Change
               </span>
             </button>
+          ) : isContactView && avatarUrl && onViewAvatar ? (
+            <button
+              type="button"
+              onClick={() => onViewAvatar(avatarUrl)}
+              aria-label={`View ${displayName}'s profile photo`}
+              title="View profile photo"
+              className={`flex h-22 w-22 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br ${avatarGradient} text-2xl font-bold text-[#232234] ring-4 ring-[var(--chat-border)] transition hover:opacity-95`}
+            >
+              <AvatarContent
+                avatarUrl={avatarUrl}
+                name={displayName}
+                initials={initials}
+              />
+            </button>
           ) : (
             <div
               className={`flex h-22 w-22 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br ${avatarGradient} text-2xl font-bold text-[#232234] ring-4 ring-[var(--chat-border)]`}
             >
-              {!isContactView && user.avatarUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={user.avatarUrl}
-                  alt={displayName}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                initials
-              )}
+              <AvatarContent
+                avatarUrl={isContactView ? avatarUrl : user.avatarUrl}
+                name={displayName}
+                initials={initials}
+              />
             </div>
           )}
 

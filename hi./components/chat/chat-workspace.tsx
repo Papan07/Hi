@@ -24,9 +24,15 @@ import {
 import { ChatThemeModal } from "@/components/chat/chat-theme-modal";
 import { ChatThemePanel } from "@/components/chat/chat-theme-panel";
 import { ChatTopMenu } from "@/components/chat/chat-top-menu";
+import { AvatarContent } from "@/components/chat/user-avatar";
 import { HieeAiChat, HieeAiIcon } from "@/components/chat/hiee-ai-chat";
 import { ProfilePhotoModal } from "@/components/chat/profile-photo-modal";
 import { CameraCaptureModal } from "@/components/chat/camera-capture-modal";
+import {
+  DocumentAttachmentCard,
+  DocumentViewerModal,
+  type DocumentOpenPayload,
+} from "@/components/chat/document-attachment";
 import { EmojiPickerPopover } from "@/components/chat/emoji-picker";
 import { MediaPreviewModal } from "@/components/chat/media-preview-modal";
 import { useWebRtcCall } from "@/components/chat/use-webrtc-call";
@@ -118,6 +124,7 @@ export function ChatWorkspace({
   const [mobileSaveContactOpen, setMobileSaveContactOpen] = useState(false);
   const [profilePhotoOpen, setProfilePhotoOpen] = useState(false);
   const [hieeAiOpen, setHieeAiOpen] = useState(false);
+  const [workspaceEl, setWorkspaceEl] = useState<HTMLDivElement | null>(null);
   const [savedContacts, setSavedContacts] = useState<SavedContact[]>([]);
   const [savedContactToast, setSavedContactToast] = useState<string | null>(
     null
@@ -229,6 +236,8 @@ export function ChatWorkspace({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [pendingMediaFile, setPendingMediaFile] = useState<File | null>(null);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
+  const [viewingDocument, setViewingDocument] =
+    useState<DocumentOpenPayload | null>(null);
   const [editingMessage, setEditingMessage] =
     useState<SerializedMessage | null>(null);
   const [deleteTargetMsg, setDeleteTargetMsg] =
@@ -406,6 +415,7 @@ export function ChatWorkspace({
     currentUser: user,
     isRealtimeConnected: socketConnected,
     isPeerOnline: isPeerOnlineForCall,
+    onlineUserIds,
     sendSignal: sendRtcSignal,
   });
 
@@ -725,6 +735,34 @@ export function ChatWorkspace({
       }
     );
 
+    inboxChannel.on(
+      "broadcast",
+      { event: "user:avatar-updated" },
+      ({ payload: rawPayload }) => {
+        const payload = rawPayload as {
+          userId: string;
+          avatarUrl: string | null;
+        };
+        if (!payload?.userId) return;
+
+        if (payload.userId === user.id) {
+          setUser((prev) => ({ ...prev, avatarUrl: payload.avatarUrl }));
+        }
+        setThreads((prev) =>
+          prev.map((t) =>
+            !t.isSelf && t.peerId === payload.userId
+              ? { ...t, avatarUrl: payload.avatarUrl }
+              : t
+          )
+        );
+        setDirectoryUsers((prev) =>
+          prev.map((u) =>
+            u.id === payload.userId ? { ...u, avatarUrl: payload.avatarUrl } : u
+          )
+        );
+      }
+    );
+
     for (const rtcEvent of [
       "webrtc:offer",
       "webrtc:answer",
@@ -935,6 +973,7 @@ export function ChatWorkspace({
     attachmentType?: string | null;
     attachmentUrl?: string | null;
     attachmentDuration?: number | null;
+    attachmentSize?: number | null;
   }
 
   async function sendPayload(text: string, attachment?: AttachmentSendMeta) {
@@ -976,6 +1015,7 @@ export function ChatWorkspace({
       attachmentType: attachment?.attachmentType ?? null,
       attachmentUrl: attachment?.attachmentUrl ?? null,
       attachmentDuration: attachment?.attachmentDuration ?? null,
+      attachmentSize: attachment?.attachmentSize ?? null,
       ...(replyTo
         ? {
           replyTo: {
@@ -1009,6 +1049,7 @@ export function ChatWorkspace({
             attachmentType: attachment?.attachmentType ?? undefined,
             attachmentUrl: attachment?.attachmentUrl ?? undefined,
             attachmentDuration: attachment?.attachmentDuration ?? undefined,
+            attachmentSize: attachment?.attachmentSize ?? undefined,
           }),
         }
       );
@@ -1093,6 +1134,8 @@ export function ChatWorkspace({
         type?: string;
         label?: string;
         duration?: number | null;
+        size?: number | null;
+        mimeType?: string;
         error?: string;
       };
 
@@ -1111,7 +1154,9 @@ export function ChatWorkspace({
         .from("chat-media")
         .uploadToSignedUrl(uploaded.path, uploaded.token, file, {
           contentType:
-            file.type.split(";")[0].trim() || "application/octet-stream",
+            uploaded.mimeType ||
+            file.type.split(";")[0].trim() ||
+            "application/octet-stream",
         });
 
       if (storageErr) {
@@ -1124,6 +1169,7 @@ export function ChatWorkspace({
         attachmentType: uploaded.type,
         attachmentLabel: uploaded.label ?? file.name,
         attachmentDuration: uploaded.duration ?? durationSeconds ?? null,
+        attachmentSize: uploaded.size ?? file.size,
       });
     } catch (err) {
       setSendError(
@@ -1654,6 +1700,7 @@ export function ChatWorkspace({
       handle: thread.handle,
       initials: thread.initials,
       avatarBg: thread.avatarBg,
+      avatarUrl: thread.avatarUrl ?? null,
       direction: "outgoing",
       callType: type,
     });
@@ -1663,6 +1710,7 @@ export function ChatWorkspace({
         name: thread.name,
         handle: thread.handle,
         initials: thread.initials,
+        avatarUrl: thread.avatarUrl ?? null,
         conversationId: thread.id,
       },
       type
@@ -1773,6 +1821,9 @@ export function ChatWorkspace({
   const profileGradient = profileViewIsContact
     ? activeThread.avatarBg
     : "from-[#8B2B58] to-[#5A1C46]";
+  const profileAvatarUrl = profileViewIsContact
+    ? activeThread.avatarUrl ?? null
+    : user.avatarUrl ?? null;
   const profileMediaItems = (
     profileViewIsContact ? activeMessages : Object.values(messagesByThread).flat()
   ).filter((m) => Boolean(m.attachmentLabel || m.attachmentUrl));
@@ -1796,6 +1847,8 @@ export function ChatWorkspace({
     displaySubtitle: profileDisplaySub,
     initials: profileInitials,
     avatarGradient: profileGradient,
+    avatarUrl: profileAvatarUrl,
+    onViewAvatar: (url: string) => setLightboxImageUrl(url),
     isContactView: profileViewIsContact,
     messageCount: profileViewIsContact
       ? activeMessages.length
@@ -1830,6 +1883,7 @@ export function ChatWorkspace({
 
   return (
     <div
+      ref={setWorkspaceEl}
       style={appThemeStyle}
       className="flex h-[100dvh] w-full overflow-hidden bg-[var(--chat-bg)] text-[var(--chat-text)] transition-colors duration-200 md:gap-3 md:p-3 lg:gap-4 lg:p-4"
     >
@@ -1838,6 +1892,10 @@ export function ChatWorkspace({
         status={webrtc.status}
         callType={webrtc.callType}
         peer={webrtc.peer}
+        peerOnline={
+          webrtc.peer ? onlineUserIds.has(webrtc.peer.id) : false
+        }
+        peerRinging={webrtc.peerRinging}
         micMuted={webrtc.micMuted}
         cameraOff={webrtc.cameraOff}
         elapsedSeconds={webrtc.elapsedSeconds}
@@ -1854,6 +1912,10 @@ export function ChatWorkspace({
               avatarBg:
                 threads.find((t) => t.peerId === webrtc.peer?.id)?.avatarBg ??
                 "from-[#FBCAC5] to-[#F7B7C2]",
+              avatarUrl:
+                webrtc.peer.avatarUrl ??
+                threads.find((t) => t.peerId === webrtc.peer?.id)?.avatarUrl ??
+                null,
               direction: "incoming",
               callType: webrtc.callType,
             });
@@ -1871,6 +1933,10 @@ export function ChatWorkspace({
               avatarBg:
                 threads.find((t) => t.peerId === webrtc.peer?.id)?.avatarBg ??
                 "from-[#FBCAC5] to-[#F7B7C2]",
+              avatarUrl:
+                webrtc.peer.avatarUrl ??
+                threads.find((t) => t.peerId === webrtc.peer?.id)?.avatarUrl ??
+                null,
               direction: "missed",
               callType: webrtc.callType,
             });
@@ -2402,7 +2468,11 @@ export function ChatWorkspace({
                     className="flex w-full items-center gap-3 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] p-3 text-left backdrop-blur-md"
                   >
                     <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#8B2B58] to-[#5A1C46] text-sm font-bold text-white">
-                      {user.name.slice(0, 2).toUpperCase()}
+                      <AvatarContent
+                        avatarUrl={user.avatarUrl}
+                        name={user.name}
+                        initials={user.name.slice(0, 2).toUpperCase()}
+                      />
                       <span className="absolute -right-0.5 -bottom-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-[var(--chat-bg)] bg-[#E9A87B] text-xs font-bold text-[#1A1618]">
                         +
                       </span>
@@ -2431,7 +2501,11 @@ export function ChatWorkspace({
                         <div
                           className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-sm font-bold text-[#232234] ring-2 ring-[var(--chat-accent-soft)]`}
                         >
-                          {t.initials}
+                          <AvatarContent
+                            avatarUrl={t.avatarUrl}
+                            name={t.name}
+                            initials={t.initials}
+                          />
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-bold text-[var(--chat-text)]">
@@ -2476,7 +2550,11 @@ export function ChatWorkspace({
                             <div
                               className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-xs font-bold text-[#232234]`}
                             >
-                              {t.initials}
+                              <AvatarContent
+                                avatarUrl={t.avatarUrl}
+                                name={t.name}
+                                initials={t.initials}
+                              />
                               {peerOnline && (
                                 <span className="absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[var(--chat-bg)] bg-emerald-400" />
                               )}
@@ -2572,7 +2650,11 @@ export function ChatWorkspace({
                         className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${thread.avatarBg} text-sm font-bold text-[#232234] ${isSelected ? "ring-[2.5px] ring-[var(--chat-panel-bg,#FFFFFF)]" : ""
                           }`}
                       >
-                        {thread.initials}
+                        <AvatarContent
+                          avatarUrl={thread.avatarUrl}
+                          name={thread.name}
+                          initials={thread.initials}
+                        />
                         {peerOnline && (
                           <span className="absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[var(--chat-panel-bg,#FFFFFF)] bg-[#36C575]" />
                         )}
@@ -2602,11 +2684,14 @@ export function ChatWorkspace({
                               !thread.isSelf && (
                                 <span
                                   className={`shrink-0 font-bold ${thread.lastMessageRead
-                                    ? "text-[var(--chat-accent-soft)]"
+                                    ? "text-[#28A8EA]"
                                     : "text-[var(--chat-text-faint)]"
                                     }`}
                                 >
-                                  {thread.lastMessageRead ? "✓✓" : "✓"}
+                                  {thread.lastMessageRead ||
+                                  onlineUserIds.has(thread.peerId)
+                                    ? "✓✓"
+                                    : "✓"}
                                 </span>
                               )}
                             <span className="truncate">
@@ -2781,7 +2866,11 @@ export function ChatWorkspace({
                       <div
                         className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${activeThread.avatarBg} text-sm font-bold text-[#232234] ring-[3px] ring-[var(--chat-header-btn-bg,#FFFFFF)]`}
                       >
-                        {activeThread.initials}
+                        <AvatarContent
+                          avatarUrl={activeThread.avatarUrl}
+                          name={activeThread.name}
+                          initials={activeThread.initials}
+                        />
                         {isThreadPeerOnline && !activeThread.isSelf && (
                           <span className="absolute -right-0.5 -bottom-0.5 h-3 w-3 rounded-full border-2 border-[var(--chat-header-btn-bg,#FFFFFF)] bg-[#28C76F]" />
                         )}
@@ -2887,7 +2976,8 @@ export function ChatWorkspace({
                     </button>
 
                     <ChatInsideMenu
-                      triggerClassName="h-10 w-10 bg-[var(--chat-header-btn-bg,var(--chat-surface))] text-[var(--chat-text)] shadow-[0_2px_8px_rgba(35,34,52,0.06)] hover:opacity-85"
+                      portalTarget={workspaceEl}
+                      triggerClassName="h-9 w-9 bg-[var(--chat-header-btn-bg,var(--chat-surface))] text-[var(--chat-text)] shadow-[0_2px_8px_rgba(35,34,52,0.06)] hover:opacity-85 sm:h-10 sm:w-10"
                       contactName={activeThread.name}
                       isMuted={isActiveMuted}
                       isBlocked={isActiveBlocked}
@@ -2995,15 +3085,15 @@ export function ChatWorkspace({
                   </div>
                 )}
 
-                {/* Message Feed (flush directly above text bar with zero gap) */}
+                {/* Message Feed */}
                 <div
                   onClick={() => {
                     if (actionMsgId) setActionMsgId(null);
                     if (emojiMenuOpen) setEmojiMenuOpen(false);
                   }}
-                  className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 pt-3 pb-0 sm:px-6 sm:pt-4 sm:pb-0"
+                  className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 pt-3 pb-1.5 sm:px-6 sm:pt-4 sm:pb-2"
                 >
-                  <div className="mt-auto flex w-full flex-col gap-3">
+                  <div className="flex w-full flex-col gap-3">
 
                     {loadingThread && displayedMessages.length === 0 ? (
                       <div className="py-10 text-center text-xs text-[var(--chat-text-muted)]">
@@ -3038,7 +3128,11 @@ export function ChatWorkspace({
                               <div
                                 className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${activeThread.avatarBg} text-[11px] font-bold text-[#232234] shadow-xs`}
                               >
-                                {activeThread.initials}
+                                <AvatarContent
+                                  avatarUrl={activeThread.avatarUrl}
+                                  name={activeThread.name}
+                                  initials={activeThread.initials}
+                                />
                               </div>
                             )}
 
@@ -3320,32 +3414,15 @@ export function ChatWorkspace({
                                     </div>
                                   ) : msg.attachmentType === "file" &&
                                     msg.attachmentUrl ? (
-                                    <a
-                                      href={msg.attachmentUrl}
-                                      download={msg.attachmentLabel || "file"}
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="flex items-center gap-2.5 rounded-[15px] bg-black/5 px-3 py-2.5 text-xs transition hover:bg-black/10"
-                                    >
-                                      <svg
-                                        aria-hidden="true"
-                                        viewBox="0 0 24 24"
-                                        className="h-5 w-5 shrink-0 opacity-80"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        strokeWidth="2"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                      >
-                                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                        <polyline points="14 2 14 8 20 8" />
-                                      </svg>
-                                      <span className="min-w-0 flex-1 truncate font-semibold">
-                                        {msg.attachmentLabel || "Download file"}
-                                      </span>
-                                      <span className="shrink-0 font-bold underline">
-                                        Save
-                                      </span>
-                                    </a>
+                                    <DocumentAttachmentCard
+                                      url={msg.attachmentUrl}
+                                      label={msg.attachmentLabel}
+                                      size={msg.attachmentSize}
+                                      isMe={isMe}
+                                      onOpenDocument={(doc) =>
+                                        setViewingDocument(doc)
+                                      }
+                                    />
                                   ) : (
                                     <div className="rounded-[15px] bg-black/5 px-3 py-2 text-xs font-semibold">
                                       {msg.attachmentLabel}
@@ -3377,12 +3454,14 @@ export function ChatWorkspace({
                                     <span>{msg.time}</span>
                                     {isMe && (
                                       <span
-                                        className={`font-bold ${msg.read ? "text-white" : "opacity-75"
+                                        className={`font-bold ${msg.read ? "text-[#53BDEB]" : "opacity-75"
                                           }`}
                                       >
                                         {msg.id.startsWith("temp_")
                                           ? "…"
-                                          : msg.read
+                                          : msg.read ||
+                                              activeThread.isSelf ||
+                                              onlineUserIds.has(activeThread.peerId)
                                             ? "✓✓"
                                             : "✓"}
                                       </span>
@@ -3460,13 +3539,17 @@ export function ChatWorkspace({
                                         {isMe && (
                                           <span
                                             className={`font-bold ${msg.read
-                                              ? "text-white"
+                                              ? "text-[#53BDEB]"
                                               : "opacity-80"
                                               }`}
                                           >
                                             {msg.id.startsWith("temp_")
                                               ? "…"
-                                              : msg.read
+                                              : msg.read ||
+                                                  activeThread.isSelf ||
+                                                  onlineUserIds.has(
+                                                    activeThread.peerId
+                                                  )
                                                 ? "✓✓"
                                                 : "✓"}
                                           </span>
@@ -3493,13 +3576,17 @@ export function ChatWorkspace({
                                         {isMe && (
                                           <span
                                             className={`font-bold ${msg.read
-                                              ? "text-white"
+                                              ? "text-[#53BDEB]"
                                               : "opacity-75"
                                               }`}
                                           >
                                             {msg.id.startsWith("temp_")
                                               ? "…"
-                                              : msg.read
+                                              : msg.read ||
+                                                  activeThread.isSelf ||
+                                                  onlineUserIds.has(
+                                                    activeThread.peerId
+                                                  )
                                                 ? "✓✓"
                                                 : "✓"}
                                           </span>
@@ -3634,7 +3721,11 @@ export function ChatWorkspace({
                         <div
                           className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${activeThread.avatarBg} text-[10px] font-bold text-[#232234]`}
                         >
-                          {activeThread.initials}
+                          <AvatarContent
+                            avatarUrl={activeThread.avatarUrl}
+                            name={activeThread.name}
+                            initials={activeThread.initials}
+                          />
                         </div>
                         <div
                           style={{
@@ -3668,8 +3759,8 @@ export function ChatWorkspace({
                   <div ref={messagesEndRef} />
                 </div>
 
-                {/* Bottom Composer directly beneath messages */}
-                <div className="relative z-20 shrink-0 px-3 pt-0 pb-3 sm:px-5">
+                {/* Bottom Composer */}
+                <div className="relative z-20 shrink-0 px-3 pt-1 pb-3 sm:px-5 sm:pt-1 sm:pb-4">
                   {sendError && (
                     <div className="mb-2 flex w-full items-center justify-between rounded-xl border border-red-400/20 bg-red-950/70 px-3 py-1.5 text-xs text-red-200">
                       <span>{sendError}</span>
@@ -3825,7 +3916,7 @@ export function ChatWorkspace({
                       <input
                         ref={fileInputRef}
                         type="file"
-                        accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt,.zip"
+                        accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.rtf,.odt,.ods,.odp,.zip,.rar,.7z,.tar,.gz,.apk,.json,.md,.log"
                         className="hidden"
                         onChange={(e) => {
                           const selected = e.target.files?.[0] ?? null;
@@ -4144,6 +4235,7 @@ export function ChatWorkspace({
         !mobileSaveContactOpen &&
         !activeModal &&
         !lightboxImageUrl &&
+        !viewingDocument &&
         !mobileShowChat &&
         !showMobileProfileScreen &&
         !(navSection === "people" && showMobileAddContact) &&
@@ -4284,7 +4376,11 @@ export function ChatWorkspace({
                     className="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition hover:bg-[var(--chat-surface-hover)]"
                   >
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#8B2B58] to-[#5A1C46] text-xs font-bold text-white">
-                      {person.name.slice(0, 2).toUpperCase()}
+                      <AvatarContent
+                        avatarUrl={person.avatarUrl}
+                        name={person.name}
+                        initials={person.name.slice(0, 2).toUpperCase()}
+                      />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-bold text-[var(--chat-text)]">
@@ -4462,6 +4558,12 @@ export function ChatWorkspace({
             onClose={() => setActiveModal(null)}
           />
         )}
+
+      {/* Document Viewer Modal */}
+      <DocumentViewerModal
+        doc={viewingDocument}
+        onClose={() => setViewingDocument(null)}
+      />
 
       {/* Fullscreen Photo Lightbox */}
       {lightboxImageUrl && (
