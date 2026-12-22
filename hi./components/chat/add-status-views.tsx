@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PhoneCameraView } from "@/components/chat/phone-camera-view";
+import { createClient as createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export type StatusAudience =
   | "My contacts"
@@ -10,6 +11,7 @@ export type StatusAudience =
 
 export interface PostedStatusItem {
   id: string;
+  userId?: string;
   kind: "text" | "image" | "video";
   text?: string;
   caption?: string;
@@ -19,6 +21,51 @@ export interface PostedStatusItem {
   audience: StatusAudience;
   createdAt: number;
   timeLabel: string;
+}
+
+interface NativeGalleryItem {
+  id: string;
+  mediaType: "image" | "video";
+  mimeType: string;
+  displayName: string;
+  durationMs: number;
+  thumbnail: string;
+}
+
+interface NativeGalleryBridge {
+  hasPermission?: () => boolean;
+  requestPermission?: () => void;
+  getRecentMedia?: (limit: number) => string;
+  readMediaFile?: (id: string, mediaType: string) => string;
+}
+
+function getNativeGalleryBridge(): NativeGalleryBridge | null {
+  if (typeof window === "undefined") return null;
+  return (
+    (window as unknown as { HieeNativeGallery?: NativeGalleryBridge })
+      .HieeNativeGallery ?? null
+  );
+}
+
+function base64ToFile(
+  base64: string,
+  fileName: string,
+  mimeType: string
+): File {
+  const binary = window.atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new File([bytes], fileName, { type: mimeType });
+}
+
+function formatDurationMs(ms: number): string | null {
+  if (!ms || ms <= 0) return null;
+  const totalSec = Math.max(1, Math.round(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
 export const TEXT_STATUS_BACKGROUNDS = [
@@ -44,69 +91,6 @@ const AUDIENCE_OPTIONS: StatusAudience[] = [
   "Only share with...",
 ];
 
-const MOBILE_RECENT_CARDS = [
-  {
-    id: "card-1",
-    bg: "linear-gradient(145deg, #CAD6EE 0%, #9EB6E0 100%)",
-    duration: null,
-  },
-  {
-    id: "card-2",
-    bg: "linear-gradient(145deg, #E2BEAA 0%, #C68E75 100%)",
-    duration: null,
-  },
-  {
-    id: "card-3",
-    bg: "linear-gradient(145deg, #DDE4CB 0%, #B0C3B4 100%)",
-    duration: "0:12",
-  },
-  {
-    id: "card-4",
-    bg: "linear-gradient(145deg, #F5C3C6 0%, #EFA2AF 100%)",
-    duration: null,
-  },
-  {
-    id: "card-5",
-    bg: "linear-gradient(145deg, #B5E4E0 0%, #95CDD6 100%)",
-    duration: null,
-  },
-  {
-    id: "card-6",
-    bg: "linear-gradient(145deg, #C7B9F7 0%, #B09CF2 100%)",
-    duration: null,
-  },
-  {
-    id: "card-7",
-    bg: "linear-gradient(145deg, #DEE5E7 0%, #ADC3DA 100%)",
-    duration: null,
-  },
-  {
-    id: "card-8",
-    bg: "linear-gradient(145deg, #ECCB96 0%, #CE9A75 100%)",
-    duration: "0:12",
-  },
-  {
-    id: "card-9",
-    bg: "linear-gradient(145deg, #CED9E4 0%, #ABC1C9 100%)",
-    duration: null,
-  },
-  {
-    id: "card-10",
-    bg: "linear-gradient(145deg, #F0D2BA 0%, #D49E82 100%)",
-    duration: null,
-  },
-  {
-    id: "card-11",
-    bg: "linear-gradient(145deg, #DCE6CE 0%, #AFC2DE 100%)",
-    duration: null,
-  },
-  {
-    id: "card-12",
-    bg: "linear-gradient(145deg, #F5C9CB 0%, #EA9BA9 100%)",
-    duration: null,
-  },
-] as const;
-
 const DEFAULT_MEDIA_PREVIEW_BG =
   "linear-gradient(135deg, #B4BFD8 0%, #C6BFB9 48%, #D09A7F 100%)";
 
@@ -126,29 +110,49 @@ async function uploadStatusMedia(file: File): Promise<{
   kind: "image" | "video";
 }> {
   const isVideo = file.type.startsWith("video/");
-  try {
-    const formData = new FormData();
-    formData.append("file", file);
-    const res = await fetch("/api/chat/upload", {
-      method: "POST",
-      body: formData,
-    });
-    const data = (await res.json().catch(() => null)) as {
-      url?: string;
-      kind?: string;
-    } | null;
-    if (res.ok && data?.url) {
-      return {
-        url: data.url,
-        kind: isVideo ? "video" : "image",
-      };
-    }
-  } catch {
-    // Fall back to local object URL if offline or upload bucket is unavailable.
+  const kind: "image" | "video" = isVideo ? "video" : "image";
+
+  // 1. Signed upload flow (works up to 25 MB on Vercel)
+  const initRes = await fetch("/api/chat/upload", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fileName: file.name || (isVideo ? "status.mp4" : "status.jpg"),
+      mimeType: file.type,
+      fileSize: file.size,
+      kind,
+    }),
+  });
+
+  const initData = (await initRes.json().catch(() => null)) as {
+    path?: string;
+    token?: string;
+    url?: string;
+    mimeType?: string;
+    error?: string;
+  } | null;
+
+  if (!initRes.ok || !initData?.url || !initData.path || !initData.token) {
+    throw new Error(initData?.error || "Failed to initialize media upload.");
   }
+
+  const supabase = createSupabaseBrowserClient();
+  const { error: storageErr } = await supabase.storage
+    .from("chat-media")
+    .uploadToSignedUrl(initData.path, initData.token, file, {
+      contentType:
+        initData.mimeType ||
+        file.type.split(";")[0].trim() ||
+        "application/octet-stream",
+    });
+
+  if (storageErr) {
+    throw new Error(storageErr.message || "Failed to upload status media.");
+  }
+
   return {
-    url: URL.createObjectURL(file),
-    kind: isVideo ? "video" : "image",
+    url: initData.url,
+    kind,
   };
 }
 
@@ -185,6 +189,9 @@ export function AddStatusDesktop({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Inline camera state when user picks the "Camera" mode card
+  const [cameraFacing, setCameraFacing] = useState<"user" | "environment">(
+    "user"
+  );
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -215,10 +222,18 @@ export function AddStatusDesktop({
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "user" },
-          audio: false,
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: cameraFacing } },
+            audio: false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+        }
         if (cancelled) {
           for (const t of stream.getTracks()) t.stop();
           return;
@@ -244,13 +259,13 @@ export function AddStatusDesktop({
         streamRef.current = null;
       }
     };
-  }, [mode, previewUrl]);
+  }, [mode, previewUrl, cameraFacing]);
 
   function handlePickedFile(file: File | null | undefined) {
     if (!file) return;
     setErrorMsg(null);
-    if (file.size > 16 * 1024 * 1024) {
-      setErrorMsg("Please choose a file up to 16 MB.");
+    if (file.size > 25 * 1024 * 1024) {
+      setErrorMsg("Please choose a photo or video up to 25 MB.");
       return;
     }
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -266,6 +281,10 @@ export function AddStatusDesktop({
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    if (cameraFacing === "user") {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     canvas.toBlob(
       (blob) => {
@@ -306,6 +325,10 @@ export function AddStatusDesktop({
           createdAt: Date.now(),
           timeLabel: formatStatusTime(),
         });
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Could not post status."
+        );
       } finally {
         setPublishing(false);
       }
@@ -349,6 +372,10 @@ export function AddStatusDesktop({
           timeLabel: formatStatusTime(),
         });
       }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Could not upload status media."
+      );
     } finally {
       setPublishing(false);
     }
@@ -357,7 +384,6 @@ export function AddStatusDesktop({
   return (
     <section className="hidden h-full flex-1 flex-col justify-between overflow-y-auto rounded-[26px] bg-[var(--chat-panel-bg,#FFFFFF)] p-6 text-[var(--chat-text)] shadow-[0_14px_36px_rgba(35,34,52,0.08)] md:flex xl:p-7">
       <div>
-        {/* Title & Subtitle */}
         <div>
           <h1 className="text-[22px] font-extrabold tracking-tight text-[var(--chat-text)]">
             Add status
@@ -367,7 +393,7 @@ export function AddStatusDesktop({
           </p>
         </div>
 
-        {/* 3 Mode Cards matching addsts.png */}
+        {/* 3 Mode Cards */}
         <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-3">
           <button
             type="button"
@@ -399,7 +425,7 @@ export function AddStatusDesktop({
                 Photo or video
               </span>
               <span className="block truncate text-[11px] text-[#4C525C]">
-                Upload from your computer
+                Browse from your device
               </span>
             </span>
           </button>
@@ -469,7 +495,6 @@ export function AddStatusDesktop({
           </button>
         </div>
 
-        {/* Main Content Grid */}
         <input
           ref={fileInputRef}
           type="file"
@@ -584,7 +609,7 @@ export function AddStatusDesktop({
                       onClick={() => fileInputRef.current?.click()}
                       className="rounded-full bg-[#36558F] px-5 py-2 text-xs font-semibold text-white transition hover:bg-[#2B4677]"
                     >
-                      Choose file
+                      Browse photo or video
                     </button>
                   </div>
                 ) : (
@@ -593,8 +618,22 @@ export function AddStatusDesktop({
                       ref={videoRef}
                       playsInline
                       muted
-                      className="h-full w-full object-cover"
+                      className={`h-full w-full object-cover ${
+                        cameraFacing === "user" ? "-scale-x-100" : ""
+                      }`}
                     />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCameraFacing((prev) =>
+                          prev === "user" ? "environment" : "user"
+                        )
+                      }
+                      title="Flip camera"
+                      className="absolute top-3 right-3 flex h-8 w-8 items-center justify-center rounded-full bg-black/50 text-xs text-white backdrop-blur-xs hover:bg-black/70"
+                    >
+                      ↻
+                    </button>
                     <div className="absolute bottom-3 flex items-center gap-2">
                       {previewUrl ? (
                         <button
@@ -658,17 +697,17 @@ export function AddStatusDesktop({
                   Drag a photo or video here
                 </p>
                 <p className="mt-1 text-xs text-[#6E7382]">
-                  or choose a file from your computer
+                  or browse from your device gallery
                 </p>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   className="mt-4 rounded-full bg-[#36558F] px-6 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#2B4677]"
                 >
-                  Choose file
+                  Browse photos &amp; videos
                 </button>
                 <p className="mt-3 text-[11px] text-[#7D828C]">
-                  JPG, PNG, MP4 up to 16 MB
+                  JPG, PNG, MP4, WebM up to 25 MB
                 </p>
               </div>
             )}
@@ -700,11 +739,10 @@ export function AddStatusDesktop({
                   )
                 ) : (
                   <p className="text-xs font-bold text-[#232234]">
-                    Preview of your photo
+                    Preview of your photo or video
                   </p>
                 )}
 
-                {/* Top-right 3 editing pills matching addsts.png */}
                 <div className="absolute top-3 right-3 flex items-center gap-1.5">
                   <button
                     type="button"
@@ -808,7 +846,7 @@ export function AddStatusDesktop({
         )}
       </div>
 
-      {/* Footer Row matching addsts.png */}
+      {/* Footer Row */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 pt-2">
         <div className="flex items-center gap-3">
           <span className="text-xs font-bold text-[var(--chat-text)]">
@@ -863,8 +901,15 @@ export function AddStatusDesktop({
 }
 
 /* ============================================================================
- * Mobile Add Status Flow (matches design/sts2.png, sts3.png, sts4.png)
+ * Mobile Add Status Flow (Real Gallery, Camera, Browse & Text Composer)
  * ========================================================================== */
+
+interface PickedGalleryEntry {
+  key: string;
+  file: File;
+  previewUrl: string;
+  isVideo: boolean;
+}
 
 interface AddStatusMobileFlowProps {
   initialStep: "gallery" | "text" | "camera";
@@ -887,8 +932,17 @@ export function AddStatusMobileFlow({
         : "gallery"
   );
 
-  // Gallery / media state (sts2 + sts3)
-  const [selectedCardId, setSelectedCardId] = useState<string>("card-1");
+  const [nativeItems, setNativeItems] = useState<NativeGalleryItem[]>([]);
+  const [hasNativeGallery, setHasNativeGallery] = useState(false);
+  const [nativePermissionGranted, setNativePermissionGranted] = useState(false);
+  const [loadingNativeMedia, setLoadingNativeMedia] = useState(false);
+
+  const [pickedEntries, setPickedEntries] = useState<PickedGalleryEntry[]>([]);
+  const [selectedNativeId, setSelectedNativeId] = useState<string | null>(null);
+  const [selectedPickedKey, setSelectedPickedKey] = useState<string | null>(
+    null
+  );
+
   const [pickedFile, setPickedFile] = useState<File | null>(null);
   const [pickedUrl, setPickedUrl] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
@@ -898,7 +952,6 @@ export function AddStatusMobileFlow({
   const [showMediaEmojiStrip, setShowMediaEmojiStrip] = useState(false);
   const [cropCover, setCropCover] = useState(true);
 
-  // Text status state (sts4)
   const [statusText, setStatusText] = useState("");
   const [textBgIndex, setTextBgIndex] = useState(0);
   const [textFontIndex, setTextFontIndex] = useState(0);
@@ -906,62 +959,181 @@ export function AddStatusMobileFlow({
 
   const [audienceIndex, setAudienceIndex] = useState(0);
   const [publishing, setPublishing] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
 
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const pickedEntriesRef = useRef<PickedGalleryEntry[]>([]);
+
+  useEffect(() => {
+    pickedEntriesRef.current = pickedEntries;
+  }, [pickedEntries]);
 
   useEffect(() => {
     return () => {
+      for (const entry of pickedEntriesRef.current) {
+        URL.revokeObjectURL(entry.previewUrl);
+      }
       if (pickedUrl) URL.revokeObjectURL(pickedUrl);
     };
   }, [pickedUrl]);
 
-  const audience = AUDIENCE_OPTIONS[audienceIndex % AUDIENCE_OPTIONS.length];
-  const activeCard =
-    MOBILE_RECENT_CARDS.find((c) => c.id === selectedCardId) ??
-    MOBILE_RECENT_CARDS[0];
+  const loadNativeGallery = useCallback(() => {
+    const bridge = getNativeGalleryBridge();
+    if (!bridge) {
+      setHasNativeGallery(false);
+      return;
+    }
+    setHasNativeGallery(true);
+    const granted = Boolean(bridge.hasPermission?.());
+    setNativePermissionGranted(granted);
+    if (!granted) {
+      setNativeItems([]);
+      return;
+    }
 
-  function handleSelectDeviceFile(file: File | null | undefined, goNext = false) {
-    if (!file) return;
-    if (pickedUrl) URL.revokeObjectURL(pickedUrl);
-    setPickedFile(file);
-    setPickedUrl(URL.createObjectURL(file));
-    setSelectedCardId("device");
-    if (goNext) setStep("mediaEditor");
+    setLoadingNativeMedia(true);
+    window.setTimeout(() => {
+      try {
+        const raw = bridge.getRecentMedia?.(30) ?? "[]";
+        const parsed = JSON.parse(raw) as NativeGalleryItem[];
+        if (Array.isArray(parsed)) {
+          setNativeItems(parsed);
+          if (parsed.length > 0 && !selectedNativeId && !selectedPickedKey) {
+            setSelectedNativeId(parsed[0].id);
+          }
+        }
+      } catch {
+        setNativeItems([]);
+      } finally {
+        setLoadingNativeMedia(false);
+      }
+    }, 30);
+  }, [selectedNativeId, selectedPickedKey]);
+
+  useEffect(() => {
+    const initTimer = window.setTimeout(() => {
+      loadNativeGallery();
+    }, 0);
+    const handlePerm = () => loadNativeGallery();
+    window.addEventListener("hiee-gallery-permission", handlePerm);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.removeEventListener("hiee-gallery-permission", handlePerm);
+    };
+  }, [loadNativeGallery]);
+
+  const audience = AUDIENCE_OPTIONS[audienceIndex % AUDIENCE_OPTIONS.length];
+
+  function handleSelectDeviceFiles(files: FileList | null, goNext = false) {
+    if (!files || files.length === 0) return;
+    setMediaError(null);
+    const added: PickedGalleryEntry[] = [];
+    for (let i = 0; i < files.length; i += 1) {
+      const f = files[i];
+      if (!f) continue;
+      if (f.size > 25 * 1024 * 1024) {
+        setMediaError(`${f.name} is larger than 25 MB.`);
+        continue;
+      }
+      added.push({
+        key: `dev_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 5)}`,
+        file: f,
+        previewUrl: URL.createObjectURL(f),
+        isVideo: f.type.startsWith("video/"),
+      });
+    }
+
+    if (added.length === 0) return;
+    setPickedEntries((prev) => [...added, ...prev]);
+
+    const first = added[0];
+    setSelectedPickedKey(first.key);
+    setSelectedNativeId(null);
+    if (goNext) {
+      if (pickedUrl) URL.revokeObjectURL(pickedUrl);
+      setPickedFile(first.file);
+      setPickedUrl(URL.createObjectURL(first.file));
+      setStep("mediaEditor");
+    }
+  }
+
+  function handleOpenSelectedFromGallery() {
+    setMediaError(null);
+
+    if (selectedPickedKey) {
+      const found = pickedEntries.find((e) => e.key === selectedPickedKey);
+      if (found) {
+        if (pickedUrl) URL.revokeObjectURL(pickedUrl);
+        setPickedFile(found.file);
+        setPickedUrl(URL.createObjectURL(found.file));
+        setStep("mediaEditor");
+        return;
+      }
+    }
+
+    if (selectedNativeId) {
+      const nativeItem = nativeItems.find((n) => n.id === selectedNativeId);
+      const bridge = getNativeGalleryBridge();
+      if (nativeItem && bridge?.readMediaFile) {
+        try {
+          const raw = bridge.readMediaFile(nativeItem.id, nativeItem.mediaType);
+          const parsed = JSON.parse(raw) as {
+            base64?: string;
+            mimeType?: string;
+            fileName?: string;
+            error?: string;
+          };
+          if (parsed.error || !parsed.base64) {
+            setMediaError(parsed.error || "Could not load selected item.");
+            return;
+          }
+          const file = base64ToFile(
+            parsed.base64,
+            parsed.fileName || nativeItem.displayName,
+            parsed.mimeType || nativeItem.mimeType
+          );
+          if (pickedUrl) URL.revokeObjectURL(pickedUrl);
+          setPickedFile(file);
+          setPickedUrl(URL.createObjectURL(file));
+          setStep("mediaEditor");
+          return;
+        } catch {
+          setMediaError("Could not read selected gallery file.");
+          return;
+        }
+      }
+    }
+
+    // Fallback to OS file picker when nothing is selected yet
+    galleryInputRef.current?.click();
   }
 
   async function handlePublishMedia() {
-    if (publishing) return;
+    if (publishing || !pickedFile) return;
     setPublishing(true);
+    setMediaError(null);
     try {
       const combinedCaption = [stickerEmoji, overlayText.trim(), caption.trim()]
         .filter(Boolean)
         .join(" ");
 
-      if (pickedFile) {
-        const uploaded = await uploadStatusMedia(pickedFile);
-        await onPublish({
-          id: createStatusId(),
-          kind: uploaded.kind,
-          mediaUrl: uploaded.url,
-          caption: combinedCaption || undefined,
-          text: combinedCaption || "Shared a status update",
-          bgStyle: DEFAULT_MEDIA_PREVIEW_BG,
-          audience,
-          createdAt: Date.now(),
-          timeLabel: formatStatusTime(),
-        });
-      } else {
-        await onPublish({
-          id: createStatusId(),
-          kind: "text",
-          text: combinedCaption || "Shared a status update ✨",
-          bgStyle: activeCard.bg,
-          audience,
-          createdAt: Date.now(),
-          timeLabel: formatStatusTime(),
-        });
-      }
+      const uploaded = await uploadStatusMedia(pickedFile);
+      await onPublish({
+        id: createStatusId(),
+        kind: uploaded.kind,
+        mediaUrl: uploaded.url,
+        caption: combinedCaption || undefined,
+        text: combinedCaption || "Shared a status update",
+        bgStyle: DEFAULT_MEDIA_PREVIEW_BG,
+        audience,
+        createdAt: Date.now(),
+        timeLabel: formatStatusTime(),
+      });
+    } catch (err) {
+      setMediaError(
+        err instanceof Error ? err.message : "Could not upload status media."
+      );
     } finally {
       setPublishing(false);
     }
@@ -989,15 +1161,18 @@ export function AddStatusMobileFlow({
     }
   }
 
+  const hasSelection = Boolean(selectedPickedKey || selectedNativeId);
+
   return (
     <div className="fixed inset-0 z-50 flex flex-col md:hidden">
       <input
         ref={galleryInputRef}
         type="file"
         accept="image/*,video/*"
+        multiple
         className="hidden"
         onChange={(e) => {
-          handleSelectDeviceFile(e.target.files?.[0], true);
+          handleSelectDeviceFiles(e.target.files, true);
           e.target.value = "";
         }}
       />
@@ -1008,7 +1183,7 @@ export function AddStatusMobileFlow({
         capture="environment"
         className="hidden"
         onChange={(e) => {
-          handleSelectDeviceFile(e.target.files?.[0], true);
+          handleSelectDeviceFiles(e.target.files, true);
           e.target.value = "";
         }}
       />
@@ -1017,17 +1192,23 @@ export function AddStatusMobileFlow({
       {step === "camera" && (
         <PhoneCameraView
           facingMode="environment"
+          allowVideo
           ariaLabel="Status camera"
           onClose={() =>
             initialStep === "camera" ? onClose() : setStep("gallery")
           }
-          onCapture={(file) => handleSelectDeviceFile(file, true)}
-          onFallbackUpload={() => cameraInputRef.current?.click()}
-          fallbackLabel="Choose Photo"
+          onCapture={(file) => {
+            if (pickedUrl) URL.revokeObjectURL(pickedUrl);
+            setPickedFile(file);
+            setPickedUrl(URL.createObjectURL(file));
+            setStep("mediaEditor");
+          }}
+          onFallbackUpload={() => galleryInputRef.current?.click()}
+          fallbackLabel="Browse Gallery"
         />
       )}
 
-      {/* Screen: sts2.png (Recents Gallery Grid) */}
+      {/* Real Gallery Grid */}
       {step === "gallery" && (
         <div className="flex h-full flex-col bg-[#FFFFFF] text-[#232234]">
           <header className="flex items-center justify-between px-4 py-3">
@@ -1044,18 +1225,24 @@ export function AddStatusMobileFlow({
                 <h2 className="text-lg font-extrabold leading-tight tracking-tight">
                   Add status
                 </h2>
-                <p className="text-xs text-[#6E7382]">Recents</p>
+                <p className="text-xs text-[#6E7382]">Photos &amp; Videos</p>
               </div>
             </div>
 
             <button
               type="button"
               onClick={() => galleryInputRef.current?.click()}
-              className="rounded-full bg-[#EFF2F1] px-3.5 py-1.5 text-xs font-semibold text-[#232234]"
+              className="rounded-full bg-[#EFF2F1] px-3.5 py-1.5 text-xs font-semibold text-[#232234] transition hover:bg-[#E2E8E6]"
             >
               Browse
             </button>
           </header>
+
+          {mediaError && (
+            <div className="mx-3 mb-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
+              {mediaError}
+            </div>
+          )}
 
           <div className="grid flex-1 grid-cols-3 auto-rows-[122px] gap-1 overflow-y-auto px-1 pb-2">
             {/* Camera tile */}
@@ -1102,70 +1289,152 @@ export function AddStatusMobileFlow({
               <span className="text-xs font-bold">Text</span>
             </button>
 
-            {/* Uploaded photo tile if selected from device */}
-            {pickedUrl && (
+            {/* Browse Gallery tile (works on both Mobile Browser & Phone) */}
+            <button
+              type="button"
+              onClick={() => galleryInputRef.current?.click()}
+              className="flex flex-col items-center justify-center gap-1.5 bg-[#D8E2F3] px-2 text-center text-[#232234]"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-6 w-6"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <polyline points="21 15 16 10 5 21" />
+              </svg>
+              <span className="text-xs font-bold">Browse files</span>
+            </button>
+
+            {/* Android Native Permission Prompt Tile if not yet granted */}
+            {hasNativeGallery && !nativePermissionGranted && (
               <button
                 type="button"
-                onClick={() => setSelectedCardId("device")}
-                className={`relative overflow-hidden bg-black ${
-                  selectedCardId === "device" ? "ring-2 ring-inset ring-[#36558F]" : ""
-                }`}
+                onClick={() => getNativeGalleryBridge()?.requestPermission?.()}
+                className="col-span-3 flex flex-col items-center justify-center gap-2 rounded-2xl bg-[#F4F6F6] p-4 text-center"
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={pickedUrl}
-                  alt="Selected status media"
-                  className="h-full w-full object-cover"
-                />
-                {selectedCardId === "device" && (
-                  <span className="absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#36558F] text-[11px] font-bold text-white">
-                    1
-                  </span>
-                )}
+                <p className="text-xs font-bold text-[#232234]">
+                  Show your phone gallery photos &amp; videos here
+                </p>
+                <span className="rounded-full bg-[#36558F] px-4 py-1.5 text-xs font-semibold text-white">
+                  Allow Gallery Access
+                </span>
               </button>
             )}
 
-            {/* Visual cards matching sts2.png */}
-            {MOBILE_RECENT_CARDS.map((card) => {
-              const isSelected = selectedCardId === card.id;
+            {/* User-browsed photos & videos */}
+            {pickedEntries.map((entry) => {
+              const isSelected = selectedPickedKey === entry.key;
               return (
                 <button
-                  key={card.id}
+                  key={entry.key}
                   type="button"
                   onClick={() => {
-                    setSelectedCardId(card.id);
-                    setPickedFile(null);
+                    setSelectedPickedKey(entry.key);
+                    setSelectedNativeId(null);
                   }}
-                  style={{ background: card.bg }}
-                  className={`relative overflow-hidden ${
+                  className={`relative overflow-hidden bg-black ${
                     isSelected ? "ring-2 ring-inset ring-[#36558F]" : ""
                   }`}
                 >
+                  {entry.isVideo ? (
+                    <video
+                      src={entry.previewUrl}
+                      muted
+                      playsInline
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={entry.previewUrl}
+                      alt={entry.file.name}
+                      className="h-full w-full object-cover"
+                    />
+                  )}
                   {isSelected && (
                     <span className="absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#36558F] text-[11px] font-bold text-white">
-                      1
+                      ✓
                     </span>
                   )}
-                  {card.duration && (
-                    <span className="absolute bottom-1.5 left-2 text-[11px] font-bold text-white drop-shadow">
-                      ▷ {card.duration}
+                  {entry.isVideo && (
+                    <span className="absolute bottom-1.5 left-2 rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      ▶ Video
                     </span>
                   )}
                 </button>
               );
             })}
+
+            {/* Real Android MediaStore photos & videos */}
+            {loadingNativeMedia ? (
+              <div className="col-span-3 py-8 text-center text-xs text-[#6E7382]">
+                Loading gallery photos &amp; videos...
+              </div>
+            ) : (
+              nativeItems.map((item) => {
+                const isSelected = selectedNativeId === item.id;
+                const dur = formatDurationMs(item.durationMs);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedNativeId(item.id);
+                      setSelectedPickedKey(null);
+                    }}
+                    className={`relative overflow-hidden bg-black ${
+                      isSelected ? "ring-2 ring-inset ring-[#36558F]" : ""
+                    }`}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={item.thumbnail}
+                      alt={item.displayName}
+                      className="h-full w-full object-cover"
+                    />
+                    {isSelected && (
+                      <span className="absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#36558F] text-[11px] font-bold text-white">
+                        ✓
+                      </span>
+                    )}
+                    {item.mediaType === "video" && (
+                      <span className="absolute bottom-1.5 left-2 rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        ▶ {dur || "Video"}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+
+            {/* Helpful prompt on mobile browser when no files picked yet */}
+            {!hasNativeGallery && pickedEntries.length === 0 && (
+              <div className="col-span-3 flex flex-col items-center justify-center px-6 py-8 text-center text-xs text-[#6E7382]">
+                <p>
+                  Tap <strong>Browse</strong> or <strong>Camera</strong> above
+                  to choose photos or videos from your phone.
+                </p>
+              </div>
+            )}
           </div>
 
           <footer className="flex items-center justify-between border-t border-[#E5EAE8] bg-white px-4 py-3">
             <span className="text-xs font-medium text-[#6E7382]">
-              1 selected
+              {hasSelection ? "1 selected" : "Select a photo or video"}
             </span>
             <button
               type="button"
-              onClick={() => setStep("mediaEditor")}
+              onClick={handleOpenSelectedFromGallery}
               className="inline-flex items-center gap-2 rounded-full bg-[#36558F] px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition active:scale-95"
             >
-              <span>Next</span>
+              <span>{hasSelection ? "Next" : "Browse"}</span>
               <svg
                 aria-hidden="true"
                 viewBox="0 0 24 24"
@@ -1184,7 +1453,7 @@ export function AddStatusMobileFlow({
         </div>
       )}
 
-      {/* Screen: sts3.png (Mobile Media / Photo Editor) */}
+      {/* Mobile Media / Photo Editor */}
       {step === "mediaEditor" && (
         <div
           style={{
@@ -1192,14 +1461,16 @@ export function AddStatusMobileFlow({
           }}
           className="relative flex h-full flex-col justify-between overflow-hidden"
         >
-          {pickedUrl && pickedFile && (
-            pickedFile.type.startsWith("video/") ? (
+          {pickedUrl &&
+            pickedFile &&
+            (pickedFile.type.startsWith("video/") ? (
               <video
                 src={pickedUrl}
                 autoPlay
                 loop
                 muted
                 playsInline
+                controls
                 className={`absolute inset-0 h-full w-full ${
                   cropCover ? "object-cover" : "object-contain"
                 }`}
@@ -1213,10 +1484,8 @@ export function AddStatusMobileFlow({
                   cropCover ? "object-cover" : "object-contain"
                 }`}
               />
-            )
-          )}
+            ))}
 
-          {/* Top Bar */}
           <div className="relative z-10 flex items-center justify-between px-4 pt-4">
             <button
               type="button"
@@ -1268,29 +1537,16 @@ export function AddStatusMobileFlow({
                 type="button"
                 onClick={() => galleryInputRef.current?.click()}
                 aria-label="Change media"
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/25 text-white backdrop-blur-sm"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/25 text-xs font-semibold text-white backdrop-blur-sm"
               >
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  className="h-4.5 w-4.5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M3 17c3-3 6 3 9 0s6-3 9 0" />
-                </svg>
+                ↺
               </button>
             </div>
           </div>
 
-          {/* Center Preview Text */}
           <div className="relative z-10 flex flex-col items-center justify-center px-6 text-center">
-            {stickerEmoji && <span className="mb-2 text-4xl">{stickerEmoji}</span>}
-            {!pickedUrl && !overlayText.trim() && (
-              <p className="text-sm font-extrabold text-[#232234]">Your photo</p>
+            {stickerEmoji && (
+              <span className="mb-2 text-4xl">{stickerEmoji}</span>
             )}
             {overlayText.trim() && (
               <p className="rounded-2xl bg-black/45 px-4 py-2 text-lg font-bold text-white backdrop-blur-xs">
@@ -1325,8 +1581,13 @@ export function AddStatusMobileFlow({
             )}
           </div>
 
-          {/* Bottom Caption + Audience + Send */}
-          <div className="relative z-10 space-y-3 bg-gradient-to-t from-black/50 via-black/20 to-transparent px-4 pt-6 pb-5">
+          <div className="relative z-10 space-y-3 bg-gradient-to-t from-black/55 via-black/25 to-transparent px-4 pt-6 pb-5">
+            {mediaError && (
+              <div className="rounded-full bg-red-600/85 px-4 py-1.5 text-center text-xs font-semibold text-white">
+                {mediaError}
+              </div>
+            )}
+
             <input
               type="text"
               value={caption}
@@ -1339,7 +1600,9 @@ export function AddStatusMobileFlow({
               <button
                 type="button"
                 onClick={() =>
-                  setAudienceIndex((prev) => (prev + 1) % AUDIENCE_OPTIONS.length)
+                  setAudienceIndex(
+                    (prev) => (prev + 1) % AUDIENCE_OPTIONS.length
+                  )
                 }
                 className="inline-flex items-center gap-2 rounded-full bg-black/35 px-4 py-2 text-xs font-semibold text-white backdrop-blur-sm"
               >
@@ -1349,31 +1612,35 @@ export function AddStatusMobileFlow({
 
               <button
                 type="button"
-                disabled={publishing}
+                disabled={publishing || !pickedFile}
                 onClick={() => void handlePublishMedia()}
                 aria-label="Post status"
                 className="flex h-12 w-12 items-center justify-center rounded-full bg-[#36558F] text-white shadow-lg transition active:scale-95 disabled:opacity-55"
               >
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  className="h-5 w-5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <line x1="22" y1="2" x2="11" y2="13" />
-                  <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                </svg>
+                {publishing ? (
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                ) : (
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    className="h-5 w-5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <line x1="22" y1="2" x2="11" y2="13" />
+                    <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                  </svg>
+                )}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Screen: sts4.png (Mobile Text Status Composer) */}
+      {/* Mobile Text Status Composer */}
       {step === "text" && (
         <div
           style={{
@@ -1384,7 +1651,6 @@ export function AddStatusMobileFlow({
           }}
           className="flex h-full flex-col justify-between px-4 pt-4 pb-5 text-white"
         >
-          {/* Top Bar */}
           <div className="flex items-center justify-between">
             <button
               type="button"
@@ -1446,7 +1712,6 @@ export function AddStatusMobileFlow({
             </div>
           </div>
 
-          {/* Center Textarea */}
           <div className="my-auto flex flex-col items-center px-3">
             {showTextEmojiStrip && (
               <div className="mb-4 flex items-center gap-2.5 rounded-full bg-black/25 px-3.5 py-1.5 backdrop-blur-sm">
@@ -1475,7 +1740,6 @@ export function AddStatusMobileFlow({
             />
           </div>
 
-          {/* Bottom Audience + White Send Button */}
           <div className="flex items-center justify-between gap-3">
             <button
               type="button"

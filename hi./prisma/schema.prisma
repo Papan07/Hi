@@ -31,6 +31,7 @@ model User {
   pushDevices      PushDevice[]
   incomingCalls    PendingCall[]  @relation("PendingCallCallee")
   outgoingCalls    PendingCall[]  @relation("PendingCallCaller")
+  statusUpdates    StatusUpdate[]
 
   @@map("users")
 }
@@ -54,12 +55,13 @@ model OtpCode {
 }
 
 model Conversation {
-  id              String   @id @default(cuid())
-  userAId         String   @map("user_a_id")
-  userBId         String   @map("user_b_id")
-  pinnedMessageId String?  @map("pinned_message_id")
-  createdAt       DateTime @default(now()) @map("created_at")
-  updatedAt       DateTime @updatedAt @map("updated_at")
+  id               String   @id @default(cuid())
+  userAId          String   @map("user_a_id")
+  userBId          String   @map("user_b_id")
+  pinnedMessageId  String?  @map("pinned_message_id")
+  hiddenForUserIds String[] @default([]) @map("hidden_for_user_ids")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
 
   userA    User      @relation("ConversationUserA", fields: [userAId], references: [id], onDelete: Cascade)
   userB    User      @relation("ConversationUserB", fields: [userBId], references: [id], onDelete: Cascade)
@@ -131,4 +133,23 @@ model PendingCall {
   @@unique([callerId, calleeId])
   @@index([calleeId, status, expiresAt])
   @@map("pending_calls")
+}
+
+model StatusUpdate {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  kind      String
+  text      String?
+  caption   String?
+  mediaUrl  String?  @map("media_url")
+  bgStyle   String   @map("bg_style")
+  fontClass String?  @map("font_class")
+  audience  String   @default("My contacts")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("status_updates")
 }

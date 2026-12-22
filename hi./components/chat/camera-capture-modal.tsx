@@ -8,7 +8,11 @@ interface CameraCaptureModalProps {
   sending: boolean;
   onClose: () => void;
   onPickFromDevice: () => void;
-  onSendPhoto: (file: File, caption: string) => Promise<void>;
+  onSendPhoto: (
+    file: File,
+    caption: string,
+    kind?: "image" | "video"
+  ) => Promise<void>;
 }
 
 export function CameraCaptureModal({
@@ -53,8 +57,9 @@ export function CameraCaptureModal({
   if (!capturedUrl) {
     return (
       <PhoneCameraView
-        facingMode="user"
-        ariaLabel="Take a photo"
+        facingMode="environment"
+        allowVideo
+        ariaLabel="Take a photo or video"
         onClose={handleClose}
         onCapture={(file) => {
           setCapturedFile(file);
@@ -64,10 +69,12 @@ export function CameraCaptureModal({
           handleClose();
           onPickFromDevice();
         }}
-        fallbackLabel="Choose Photo from Device"
+        fallbackLabel="Choose from Gallery"
       />
     );
   }
+
+  const isVideo = capturedFile?.type.startsWith("video/") ?? false;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md">
@@ -75,7 +82,7 @@ export function CameraCaptureModal({
         <div className="flex items-center justify-between border-b border-[var(--chat-border)] px-5 py-3.5">
           <div>
             <h2 className="text-base font-bold text-[var(--chat-text)]">
-              Preview Photo
+              {isVideo ? "Preview Video" : "Preview Photo"}
             </h2>
             <p className="text-xs text-[var(--chat-text-muted)]">
               Add a caption or retake before sending
@@ -92,19 +99,32 @@ export function CameraCaptureModal({
         </div>
 
         <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-black">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={capturedUrl}
-            alt="Captured preview"
-            className="h-full w-full object-contain"
-          />
+          {isVideo ? (
+            <video
+              src={capturedUrl}
+              controls
+              playsInline
+              className="h-full w-full object-contain"
+            />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={capturedUrl}
+              alt="Captured preview"
+              className="h-full w-full object-contain"
+            />
+          )}
         </div>
 
         {capturedFile && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void onSendPhoto(capturedFile, caption).then(() => {
+              void onSendPhoto(
+                capturedFile,
+                caption,
+                isVideo ? "video" : "image"
+              ).then(() => {
                 handleClose();
               });
             }}
@@ -131,7 +151,7 @@ export function CameraCaptureModal({
                 disabled={sending}
                 className="rounded-full bg-[var(--chat-accent)] px-5 py-2 text-xs font-bold text-white transition hover:bg-[var(--chat-accent-hover)] disabled:opacity-50"
               >
-                {sending ? "Sending..." : "Send Photo"}
+                {sending ? "Sending..." : isVideo ? "Send Video" : "Send Photo"}
               </button>
             </div>
           </form>

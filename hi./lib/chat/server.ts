@@ -253,6 +253,7 @@ export async function assertConversationMember(
       userAId: true,
       userBId: true,
       pinnedMessageId: true,
+      hiddenForUserIds: true,
     },
   });
 
@@ -269,7 +270,10 @@ export async function assertConversationMember(
 async function fetchUserConversations(currentUserId: string) {
   return prisma.conversation.findMany({
     where: {
-      OR: [{ userAId: currentUserId }, { userBId: currentUserId }],
+      AND: [
+        { OR: [{ userAId: currentUserId }, { userBId: currentUserId }] },
+        { NOT: { hiddenForUserIds: { has: currentUserId } } },
+      ],
     },
     orderBy: { updatedAt: "desc" },
     include: {
@@ -341,13 +345,17 @@ export async function listUserConversationsWithSelfAvatar(
             conversationId: { in: conversationIds },
             senderId: { not: currentUserId },
             readAt: null,
+            NOT: { deletedForUserIds: { has: currentUserId } },
           },
           _count: { _all: true },
         })
       : [],
     pinnedIds.length > 0
       ? prisma.message.findMany({
-          where: { id: { in: pinnedIds } },
+          where: {
+            id: { in: pinnedIds },
+            NOT: { deletedForUserIds: { has: currentUserId } },
+          },
           select: { id: true, body: true },
         })
       : [],

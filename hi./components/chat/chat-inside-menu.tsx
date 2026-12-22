@@ -78,6 +78,7 @@ export const CHAT_THEMES: ChatThemePreset[] = [
 
 interface ChatInsideMenuProps {
   contactName: string;
+  isSelfChat?: boolean;
   isMuted: boolean;
   isBlocked: boolean;
   activeThemeId: string;
@@ -86,6 +87,8 @@ interface ChatInsideMenuProps {
   onToggleBlock: () => void;
   onSelectTheme: (themeId: string) => void;
   onReportSubmit: (reason: string) => void;
+  onClearChat?: () => void;
+  onDeleteChat?: () => void;
   triggerClassName?: string;
   portalTarget?: HTMLElement | null;
 }
@@ -99,6 +102,7 @@ const REPORT_REASONS = [
 
 export function ChatInsideMenu({
   contactName,
+  isSelfChat = false,
   isMuted,
   isBlocked,
   activeThemeId,
@@ -107,6 +111,8 @@ export function ChatInsideMenu({
   onToggleBlock,
   onSelectTheme,
   onReportSubmit,
+  onClearChat,
+  onDeleteChat,
   triggerClassName = "h-9 w-9 text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]",
   portalTarget,
 }: ChatInsideMenuProps) {
@@ -255,6 +261,71 @@ export function ChatInsideMenu({
               </svg>
               <span className="font-medium">Chat theme</span>
             </button>
+
+            {(onClearChat || (!isSelfChat && onDeleteChat)) && (
+              <>
+                <div className="my-1 border-t border-[var(--chat-border)]" />
+
+                {onClearChat && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onClearChat();
+                    }}
+                    className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      className="h-4 w-4 text-[var(--chat-accent-soft)]"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M3 6h18" />
+                      <path d="M8 6V4h8v2" />
+                      <path d="m10 11 4 4" />
+                      <path d="m14 11-4 4" />
+                      <path d="M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14" />
+                    </svg>
+                    <span className="font-medium">
+                      {isSelfChat ? "Clear messages" : "Clear chat"}
+                    </span>
+                  </button>
+                )}
+
+                {!isSelfChat && onDeleteChat && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onDeleteChat();
+                    }}
+                    className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[#E5484D] transition hover:bg-red-500/15"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      className="h-4 w-4"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <polyline points="3 6 5 6 21 6" />
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                      <path d="M10 11v6" />
+                      <path d="M14 11v6" />
+                    </svg>
+                    <span className="font-semibold">Delete chat</span>
+                  </button>
+                )}
+              </>
+            )}
 
             <div className="my-1 border-t border-[var(--chat-border)]" />
 

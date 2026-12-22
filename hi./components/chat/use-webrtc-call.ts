@@ -35,6 +35,19 @@ const RTC_CONFIG: RTCConfiguration = {
   ],
 };
 
+interface NativeCallBridge {
+  startCallService?: (peerName: string, callType: string) => void;
+  stopCallService?: () => void;
+}
+
+function getNativeCallBridge(): NativeCallBridge | null {
+  if (typeof window === "undefined") return null;
+  return (
+    (window as unknown as { HieeNativeCall?: NativeCallBridge })
+      .HieeNativeCall ?? null
+  );
+}
+
 interface UseWebRtcCallOptions {
   currentUser: AuthUser;
   isRealtimeConnected: boolean;
@@ -75,12 +88,19 @@ export function useWebRtcCall({
   const peerRef = useRef<CallPeerInfo | null>(null);
   const outgoingOfferSentWhileOnlineRef = useRef(false);
   const peerRingingRef = useRef(false);
+  const disconnectGraceTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     peerRingingRef.current = peerRinging;
   }, [peerRinging]);
 
   const cleanupMediaAndPc = useCallback(() => {
+    if (disconnectGraceTimerRef.current !== null) {
+      window.clearTimeout(disconnectGraceTimerRef.current);
+      disconnectGraceTimerRef.current = null;
+    }
+    getNativeCallBridge()?.stopCallService?.();
+
     if (pcRef.current) {
       pcRef.current.onicecandidate = null;
       pcRef.current.ontrack = null;
@@ -201,8 +221,30 @@ export function useWebRtcCall({
 
       pc.onconnectionstatechange = () => {
         if (
+          pc.connectionState === "connected" ||
+          pc.connectionState === "connecting"
+        ) {
+          if (disconnectGraceTimerRef.current !== null) {
+            window.clearTimeout(disconnectGraceTimerRef.current);
+            disconnectGraceTimerRef.current = null;
+          }
+          return;
+        }
+
+        if (pc.connectionState === "disconnected") {
+          if (disconnectGraceTimerRef.current === null) {
+            disconnectGraceTimerRef.current = window.setTimeout(() => {
+              disconnectGraceTimerRef.current = null;
+              if (pcRef.current?.connectionState === "disconnected") {
+                cleanupMediaAndPc();
+              }
+            }, 8000);
+          }
+          return;
+        }
+
+        if (
           pc.connectionState === "failed" ||
-          pc.connectionState === "disconnected" ||
           pc.connectionState === "closed"
         ) {
           cleanupMediaAndPc();
@@ -377,6 +419,8 @@ export function useWebRtcCall({
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
 
+        getNativeCallBridge()?.startCallService?.(targetPeer.name, type);
+
         const callerInfo = {
           id: currentUser.id,
           name: currentUser.name,
@@ -442,6 +486,11 @@ export function useWebRtcCall({
 
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
+
+      getNativeCallBridge()?.startCallService?.(
+        incoming.caller.name,
+        incoming.callType
+      );
 
       await sendSignal(incoming.fromUserId, "webrtc:answer", {
         fromUserId: currentUser.id,

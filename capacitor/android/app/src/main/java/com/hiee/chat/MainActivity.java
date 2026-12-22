@@ -4,13 +4,21 @@ import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.util.Size;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -20,6 +28,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -31,6 +40,10 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final int DEFAULT_BAR_COLOR = Color.parseColor("#FFFFFF");
@@ -39,11 +52,13 @@ public class MainActivity extends BridgeActivity {
     private static final int CALL_NOTIFICATION_ID = 7001;
     private static final int MSG_NOTIFICATION_ID = 7002;
     private static final int REQ_POST_NOTIFICATIONS = 4001;
+    private static final int REQ_GALLERY_PERMISSIONS = 4002;
 
     private View topBarStrip;
     private View bottomBarStrip;
     private int currentTopColor = DEFAULT_BAR_COLOR;
     private int currentBottomColor = DEFAULT_BAR_COLOR;
+    private volatile boolean isOngoingCall = false;
 
     private static final String COLOR_SYNC_JS =
         "(function(){" +
@@ -186,6 +201,8 @@ public class MainActivity extends BridgeActivity {
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().addJavascriptInterface(new NativeBarBridge(), "HieeNativeBar");
             this.bridge.getWebView().addJavascriptInterface(new NativeNotifyBridge(), "HieeNativeNotify");
+            this.bridge.getWebView().addJavascriptInterface(new NativeCallBridge(), "HieeNativeCall");
+            this.bridge.getWebView().addJavascriptInterface(new NativeGalleryBridge(), "HieeNativeGallery");
             this.bridge.addWebViewListener(new WebViewListener() {
                 @Override
                 public void onPageLoaded(WebView webView) {
@@ -231,6 +248,27 @@ public class MainActivity extends BridgeActivity {
     public void onPause() {
         super.onPause();
         CookieManager.getInstance().flush();
+        if (isOngoingCall && this.bridge != null && this.bridge.getWebView() != null) {
+            // Keep WebView JS/WebRTC audio alive while an active call runs in the background
+            this.bridge.getWebView().onResume();
+            this.bridge.getWebView().resumeTimers();
+        }
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        if (isOngoingCall && this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().onResume();
+            this.bridge.getWebView().resumeTimers();
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        isOngoingCall = false;
+        stopService(new Intent(this, CallForegroundService.class));
+        super.onDestroy();
     }
 
     private void applyBarColors(int topColor, int bottomColor) {
@@ -420,6 +458,259 @@ public class MainActivity extends BridgeActivity {
 
                 NotificationManagerCompat.from(MainActivity.this).notify(MSG_NOTIFICATION_ID, builder.build());
             });
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+        int requestCode,
+        @NonNull String[] permissions,
+        @NonNull int[] grantResults
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_GALLERY_PERMISSIONS && this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().post(() ->
+                this.bridge.getWebView().evaluateJavascript(
+                    "window.dispatchEvent(new Event('hiee-gallery-permission'));",
+                    null
+                )
+            );
+        }
+    }
+
+    private boolean hasGalleryReadPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
+        }
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private class NativeGalleryBridge {
+        @JavascriptInterface
+        public boolean hasPermission() {
+            return hasGalleryReadPermission();
+        }
+
+        @JavascriptInterface
+        public void requestPermission() {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ActivityCompat.requestPermissions(
+                        MainActivity.this,
+                        new String[]{
+                            Manifest.permission.READ_MEDIA_IMAGES,
+                            Manifest.permission.READ_MEDIA_VIDEO,
+                            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                        },
+                        REQ_GALLERY_PERMISSIONS
+                    );
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ActivityCompat.requestPermissions(
+                        MainActivity.this,
+                        new String[]{
+                            Manifest.permission.READ_MEDIA_IMAGES,
+                            Manifest.permission.READ_MEDIA_VIDEO
+                        },
+                        REQ_GALLERY_PERMISSIONS
+                    );
+                } else {
+                    ActivityCompat.requestPermissions(
+                        MainActivity.this,
+                        new String[]{Manifest.permission.READ_EXTERNAL_STORAGE},
+                        REQ_GALLERY_PERMISSIONS
+                    );
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getRecentMedia(int limit) {
+            JSONArray results = new JSONArray();
+            if (!hasGalleryReadPermission()) {
+                return results.toString();
+            }
+
+            int safeLimit = Math.max(1, Math.min(limit, 36));
+            ContentResolver resolver = getContentResolver();
+            Uri filesUri = MediaStore.Files.getContentUri("external");
+            String[] projection = new String[]{
+                MediaStore.Files.FileColumns._ID,
+                MediaStore.Files.FileColumns.MEDIA_TYPE,
+                MediaStore.Files.FileColumns.MIME_TYPE,
+                MediaStore.Files.FileColumns.DISPLAY_NAME,
+                MediaStore.Video.Media.DURATION
+            };
+            String selection = MediaStore.Files.FileColumns.MEDIA_TYPE + "=? OR " + MediaStore.Files.FileColumns.MEDIA_TYPE + "=?";
+            String[] selectionArgs = new String[]{
+                String.valueOf(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE),
+                String.valueOf(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO)
+            };
+            String sortOrder = MediaStore.Files.FileColumns.DATE_ADDED + " DESC";
+
+            try (Cursor cursor = resolver.query(filesUri, projection, selection, selectionArgs, sortOrder)) {
+                if (cursor == null) {
+                    return results.toString();
+                }
+
+                int idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID);
+                int typeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE);
+                int mimeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE);
+                int nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME);
+                int durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION);
+
+                while (cursor.moveToNext() && results.length() < safeLimit) {
+                    long id = cursor.getLong(idCol);
+                    int mediaTypeInt = cursor.getInt(typeCol);
+                    boolean isVideo = mediaTypeInt == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO;
+                    String mediaType = isVideo ? "video" : "image";
+                    String mimeType = mimeCol >= 0 ? cursor.getString(mimeCol) : null;
+                    if (mimeType == null || mimeType.isEmpty()) {
+                        mimeType = isVideo ? "video/mp4" : "image/jpeg";
+                    }
+                    String displayName = nameCol >= 0 ? cursor.getString(nameCol) : null;
+                    long durationMs = (isVideo && durCol >= 0) ? cursor.getLong(durCol) : 0L;
+
+                    Uri itemUri = ContentUris.withAppendedId(
+                        isVideo ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        id
+                    );
+
+                    Bitmap thumb = null;
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            thumb = resolver.loadThumbnail(itemUri, new Size(220, 220), null);
+                        } else if (isVideo) {
+                            thumb = MediaStore.Video.Thumbnails.getThumbnail(
+                                resolver, id, MediaStore.Video.Thumbnails.MINI_KIND, null
+                            );
+                        } else {
+                            thumb = MediaStore.Images.Thumbnails.getThumbnail(
+                                resolver, id, MediaStore.Images.Thumbnails.MINI_KIND, null
+                            );
+                        }
+                    } catch (Exception ignored) {
+                    }
+
+                    if (thumb == null) {
+                        continue;
+                    }
+
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    thumb.compress(Bitmap.CompressFormat.JPEG, 72, baos);
+                    String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+
+                    JSONObject obj = new JSONObject();
+                    obj.put("id", String.valueOf(id));
+                    obj.put("mediaType", mediaType);
+                    obj.put("mimeType", mimeType);
+                    obj.put("displayName", displayName != null ? displayName : (isVideo ? "video.mp4" : "photo.jpg"));
+                    obj.put("durationMs", durationMs);
+                    obj.put("thumbnail", "data:image/jpeg;base64," + b64);
+                    results.put(obj);
+                }
+            } catch (Exception ignored) {
+            }
+
+            return results.toString();
+        }
+
+        @JavascriptInterface
+        public String readMediaFile(String idStr, String mediaType) {
+            JSONObject out = new JSONObject();
+            if (!hasGalleryReadPermission()) {
+                try {
+                    out.put("error", "Gallery permission required.");
+                } catch (Exception ignored) {
+                }
+                return out.toString();
+            }
+
+            try {
+                long id = Long.parseLong(idStr);
+                boolean isVideo = "video".equals(mediaType);
+                Uri baseUri = isVideo
+                    ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                Uri itemUri = ContentUris.withAppendedId(baseUri, id);
+                ContentResolver resolver = getContentResolver();
+
+                String mimeType = resolver.getType(itemUri);
+                if (mimeType == null || mimeType.isEmpty()) {
+                    mimeType = isVideo ? "video/mp4" : "image/jpeg";
+                }
+
+                String fileName = isVideo ? "status-video.mp4" : "status-photo.jpg";
+                try (Cursor c = resolver.query(itemUri, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
+                    if (c != null && c.moveToFirst()) {
+                        String n = c.getString(0);
+                        if (n != null && !n.isEmpty()) {
+                            fileName = n;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+
+                final int maxBytes = 25 * 1024 * 1024;
+                try (InputStream is = resolver.openInputStream(itemUri)) {
+                    if (is == null) {
+                        out.put("error", "Could not open media file.");
+                        return out.toString();
+                    }
+                    ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                    byte[] chunk = new byte[16384];
+                    int total = 0;
+                    int read;
+                    while ((read = is.read(chunk)) != -1) {
+                        total += read;
+                        if (total > maxBytes) {
+                            out.put("error", "Selected file exceeds 25 MB limit.");
+                            return out.toString();
+                        }
+                        buffer.write(chunk, 0, read);
+                    }
+                    String b64 = Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP);
+                    out.put("base64", b64);
+                    out.put("mimeType", mimeType);
+                    out.put("fileName", fileName);
+                }
+            } catch (Exception e) {
+                try {
+                    out.put("error", "Could not read selected media.");
+                } catch (Exception ignored) {
+                }
+            }
+            return out.toString();
+        }
+    }
+
+    private class NativeCallBridge {
+        @JavascriptInterface
+        public void startCallService(String peerName, String callType) {
+            isOngoingCall = true;
+            runOnUiThread(() -> {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    return;
+                }
+                Intent intent = new Intent(MainActivity.this, CallForegroundService.class);
+                intent.putExtra(CallForegroundService.EXTRA_PEER_NAME, peerName);
+                intent.putExtra(CallForegroundService.EXTRA_CALL_TYPE, callType);
+                ContextCompat.startForegroundService(MainActivity.this, intent);
+            });
+        }
+
+        @JavascriptInterface
+        public void stopCallService() {
+            isOngoingCall = false;
+            runOnUiThread(() ->
+                stopService(new Intent(MainActivity.this, CallForegroundService.class))
+            );
         }
     }
 

@@ -88,8 +88,21 @@ export async function POST(request: Request) {
 
     const existing = await prisma.conversation.findUnique({
       where: { userAId_userBId: { userAId, userBId } },
-      select: { id: true },
+      select: { id: true, hiddenForUserIds: true },
     });
+
+    if (existing && existing.hiddenForUserIds.includes(currentUser.id)) {
+      await prisma.conversation.update({
+        where: { id: existing.id },
+        data: {
+          hiddenForUserIds: {
+            set: existing.hiddenForUserIds.filter(
+              (id) => id !== currentUser.id
+            ),
+          },
+        },
+      });
+    }
 
     const conversation =
       existing ??

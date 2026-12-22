@@ -14,6 +14,9 @@ interface ChatStatusPanelProps {
   user: AuthUser;
   myNote: string;
   threads: SerializedThread[];
+  refreshSignal?: number;
+  mobileAddStep: "gallery" | "text" | "camera" | null;
+  onSetMobileAddStep: (step: "gallery" | "text" | "camera" | null) => void;
   onEditMyStatus: () => void;
   onUpdateMyStatusQuick: (nextNote: string) => Promise<void>;
   onReplyToStatus: (thread: SerializedThread, replyText: string) => Promise<void>;
@@ -29,8 +32,6 @@ const STORY_GRADIENTS = [
   "linear-gradient(150deg, #5A355B 0%, #8E4F71 48%, #E2A28D 100%)",
 ] as const;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 function getStoryGradient(seed: string): string {
   let hash = 0;
   for (let i = 0; i < seed.length; i += 1) {
@@ -43,6 +44,9 @@ export function ChatStatusPanel({
   user,
   myNote,
   threads,
+  refreshSignal = 0,
+  mobileAddStep,
+  onSetMobileAddStep,
   onUpdateMyStatusQuick,
   onReplyToStatus,
   onOpenChatThread,
@@ -50,7 +54,6 @@ export function ChatStatusPanel({
   onSetShowMobileViewer,
 }: ChatStatusPanelProps) {
   const directThreads = threads.filter((t) => !t.isSelf);
-  const storageKey = `hi_my_statuses_${user.id}`;
 
   const [selectedKey, setSelectedKey] = useState<string>(
     () => directThreads[0]?.id ?? "self"
@@ -60,43 +63,41 @@ export function ChatStatusPanel({
   const [replyText, setReplyText] = useState("");
   const [sendingReply, setSendingReply] = useState(false);
   const [replyNotice, setReplyNotice] = useState<string | null>(null);
+  const [deletingStatus, setDeletingStatus] = useState(false);
 
   const [isAddingDesktop, setIsAddingDesktop] = useState(false);
-  const [mobileAddStep, setMobileAddStep] = useState<
-    "gallery" | "text" | "camera" | null
-  >(null);
 
-  const [myStatuses, setMyStatuses] = useState<PostedStatusItem[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const raw = window.localStorage.getItem(storageKey);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed)) return [];
-      const cutoff = Date.now() - DAY_MS;
-      return parsed.filter(
-        (item): item is PostedStatusItem =>
-          Boolean(item) &&
-          typeof item === "object" &&
-          typeof (item as PostedStatusItem).id === "string" &&
-          typeof (item as PostedStatusItem).createdAt === "number" &&
-          (item as PostedStatusItem).createdAt > cutoff
-      );
-    } catch {
-      return [];
-    }
-  });
+  const [myStatuses, setMyStatuses] = useState<PostedStatusItem[]>([]);
+  const [peerStatuses, setPeerStatuses] = useState<
+    Record<string, PostedStatusItem[]>
+  >({});
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        storageKey,
-        JSON.stringify(myStatuses.slice(0, 20))
-      );
-    } catch {
-      // Ignore storage write failures.
-    }
-  }, [myStatuses, storageKey]);
+    let active = true;
+    fetch("/api/chat/statuses", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            myStatuses?: PostedStatusItem[];
+            peerStatuses?: Record<string, PostedStatusItem[]>;
+          } | null
+        ) => {
+          if (!active || !data) return;
+          if (Array.isArray(data.myStatuses)) {
+            setMyStatuses(data.myStatuses);
+          }
+          if (data.peerStatuses && typeof data.peerStatuses === "object") {
+            setPeerStatuses(data.peerStatuses);
+          }
+        }
+      )
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [refreshSignal]);
 
   const selectedThread =
     selectedKey === "self"
@@ -107,8 +108,15 @@ export function ChatStatusPanel({
 
   const isViewingSelf = !selectedThread;
 
-  const recentThreads = directThreads.filter((t) => !viewedIds.has(t.id));
-  const viewedThreads = directThreads.filter((t) => viewedIds.has(t.id));
+  // Sort peers with active 24h status updates first
+  const sortedDirectThreads = [...directThreads].sort((a, b) => {
+    const aHas = (peerStatuses[a.peerId]?.length ?? 0) > 0 ? 1 : 0;
+    const bHas = (peerStatuses[b.peerId]?.length ?? 0) > 0 ? 1 : 0;
+    return bHas - aHas;
+  });
+
+  const recentThreads = sortedDirectThreads.filter((t) => !viewedIds.has(t.id));
+  const viewedThreads = sortedDirectThreads.filter((t) => viewedIds.has(t.id));
 
   // Build slides for the active status viewer
   const selfSlides: PostedStatusItem[] =
@@ -126,31 +134,26 @@ export function ChatStatusPanel({
         },
       ];
 
+  const peerRealSlides = selectedThread
+    ? peerStatuses[selectedThread.peerId] ?? []
+    : [];
+
   const peerSlides: PostedStatusItem[] = selectedThread
-    ? [
-      {
-        id: `${selectedThread.id}-note`,
-        kind: "text",
-        text:
-          selectedThread.noteText ||
-          `${selectedThread.name} is active on Hiee! ✨`,
-        bgStyle: getStoryGradient(selectedThread.id),
-        audience: "My contacts",
-        createdAt: 0,
-        timeLabel: selectedThread.lastMessageTime || "Recently",
-      },
-      {
-        id: `${selectedThread.id}-handle`,
-        kind: "text",
-        text: selectedThread.handle
-          ? `Connect with ${selectedThread.name} (${selectedThread.handle})`
-          : `Say hello to ${selectedThread.name}!`,
-        bgStyle: getStoryGradient(selectedThread.id),
-        audience: "My contacts",
-        createdAt: 0,
-        timeLabel: selectedThread.lastMessageTime || "Recently",
-      },
-    ]
+    ? peerRealSlides.length > 0
+      ? peerRealSlides
+      : [
+        {
+          id: `${selectedThread.id}-note`,
+          kind: "text",
+          text:
+            selectedThread.noteText ||
+            `${selectedThread.name} is active on Hiee! ✨`,
+          bgStyle: getStoryGradient(selectedThread.id),
+          audience: "My contacts",
+          createdAt: 0,
+          timeLabel: selectedThread.lastMessageTime || "Recently",
+        },
+      ]
     : selfSlides;
 
   const slides = isViewingSelf ? selfSlides : peerSlides;
@@ -184,18 +187,59 @@ export function ChatStatusPanel({
   function handleOpenAddStatus() {
     setSelectedKey("self");
     setIsAddingDesktop(true);
-    setMobileAddStep("gallery");
+    onSetMobileAddStep("gallery");
   }
 
   async function handlePublishStatus(item: PostedStatusItem) {
-    setMyStatuses((prev) => [item, ...prev].slice(0, 20));
+    const res = await fetch("/api/chat/statuses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: item.kind,
+        text: item.text,
+        caption: item.caption,
+        mediaUrl: item.mediaUrl,
+        bgStyle: item.bgStyle,
+        fontClass: item.fontClass,
+        audience: item.audience,
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      status?: PostedStatusItem;
+      error?: string;
+    };
+
+    if (!res.ok || !data.status) {
+      throw new Error(data.error || "Failed to post status.");
+    }
+
+    const saved = data.status;
+    setMyStatuses((prev) => [saved, ...prev]);
     const noteSummary =
-      item.caption?.trim() || item.text?.trim() || "Shared a status update";
+      saved.caption?.trim() || saved.text?.trim() || "Shared a status update";
     await onUpdateMyStatusQuick(noteSummary.slice(0, 60));
     setSelectedKey("self");
     setSlideIndex(0);
     setIsAddingDesktop(false);
-    setMobileAddStep(null);
+    onSetMobileAddStep(null);
+  }
+
+  async function handleDeleteMyStatus(statusId: string) {
+    if (deletingStatus || statusId === "self-note") return;
+    setDeletingStatus(true);
+    try {
+      const res = await fetch(
+        `/api/chat/statuses?id=${encodeURIComponent(statusId)}`,
+        { method: "DELETE" }
+      );
+      if (res.ok) {
+        setMyStatuses((prev) => prev.filter((s) => s.id !== statusId));
+        setSlideIndex(0);
+      }
+    } finally {
+      setDeletingStatus(false);
+    }
   }
 
   async function handleSubmitReply(event: React.FormEvent) {
@@ -207,7 +251,15 @@ export function ChatStatusPanel({
     setReplyNotice(null);
     try {
       if (isViewingSelf) {
-        await onUpdateMyStatusQuick(trimmed);
+        await handlePublishStatus({
+          id: "quick",
+          kind: "text",
+          text: trimmed,
+          bgStyle: STORY_GRADIENTS[0],
+          audience: "My contacts",
+          createdAt: Date.now(),
+          timeLabel: "Just now",
+        });
         setReplyText("");
         setReplyNotice("Status updated ✓");
       } else {
@@ -222,12 +274,12 @@ export function ChatStatusPanel({
 
   return (
     <>
-      {/* Middle Column: Status List Card (addsts.png left card on desktop, sts1.png on mobile) */}
+      {/* Middle Column: Status List Card */}
       <section
         className={`relative flex h-full w-full shrink-0 flex-col overflow-hidden bg-[var(--chat-bg)] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:w-[240px] md:rounded-[26px] md:bg-[var(--chat-panel-bg,var(--chat-bg))] lg:w-[270px] xl:w-[300px] ${showMobileViewer ? "hidden md:flex" : "flex"
           }`}
       >
-        {/* Header: "Status" + mobile top-right camera button (sts1.png) */}
+        {/* Header: "Status" + mobile top-right camera button */}
         <div className="flex items-center justify-between px-5 pt-4 pb-3.5 md:pt-5 md:pb-3">
           <h1 className="text-[26px] font-extrabold tracking-tight text-[var(--chat-text)] md:text-2xl">
             Status
@@ -235,7 +287,7 @@ export function ChatStatusPanel({
 
           <button
             type="button"
-            onClick={() => setMobileAddStep("camera")}
+            onClick={() => onSetMobileAddStep("camera")}
             aria-label="Add camera status"
             className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--chat-header-btn-bg,#FFFFFF)] text-[var(--chat-text)] shadow-xs transition hover:opacity-90 md:hidden"
           >
@@ -255,57 +307,84 @@ export function ChatStatusPanel({
           </button>
         </div>
 
-        {/* Rounded White Card Body on Mobile (sts1.png) */}
+        {/* Rounded White Card Body on Mobile */}
         <div className="flex min-h-0 flex-1 flex-col rounded-t-[26px] bg-[var(--chat-panel-bg,#FFFFFF)] pt-3 md:rounded-none md:bg-transparent md:pt-0">
           {/* My status Row */}
           <div className="px-4 pb-3">
             <div
-              className={`flex items-center justify-between gap-2.5 rounded-2xl px-1.5 py-2 md:px-2.5 transition ${
-                isAddingDesktop
-                  ? "md:bg-[var(--chat-surface-strong)]"
-                  : ""
+              className={`flex items-center justify-between gap-2.5 rounded-2xl px-1.5 py-2 transition md:px-2.5 ${
+                isAddingDesktop ? "md:bg-[var(--chat-surface-strong)]" : ""
               }`}
             >
-              <button
-                type="button"
-                onClick={() => {
-                  if (myStatuses.length === 0 && typeof window !== "undefined" && window.innerWidth < 768) {
-                    setMobileAddStep("gallery");
-                  } else {
-                    handleSelectStatus("self");
-                  }
-                }}
-                className="flex min-w-0 flex-1 items-center gap-3.5 text-left md:gap-3"
-              >
+              <div className="flex min-w-0 flex-1 items-center gap-3.5 md:gap-3">
                 <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#D6E0EF] via-[#E4E9E6] to-[#EAECC9] text-sm font-bold text-[#232234] md:h-11 md:w-11 md:text-xs">
-                  {user.avatarUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={user.avatarUrl}
-                      alt={user.name}
-                      className="h-full w-full rounded-full object-cover"
-                    />
-                  ) : (
-                    user.name.slice(0, 2).toUpperCase()
-                  )}
-                  <span className="absolute -right-0.5 -bottom-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-[var(--chat-panel-bg,#FFFFFF)] bg-[#36558F] text-xs font-bold text-white md:hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        myStatuses.length === 0 &&
+                        typeof window !== "undefined" &&
+                        window.innerWidth < 768
+                      ) {
+                        onSetMobileAddStep("gallery");
+                      } else {
+                        handleSelectStatus("self");
+                      }
+                    }}
+                    className="flex h-full w-full items-center justify-center overflow-hidden rounded-full"
+                    aria-label="View my status"
+                  >
+                    {user.avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={user.avatarUrl}
+                        alt={user.name}
+                        className="h-full w-full rounded-full object-cover"
+                      />
+                    ) : (
+                      user.name.slice(0, 2).toUpperCase()
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSetMobileAddStep("gallery");
+                    }}
+                    aria-label="Add new status"
+                    className="absolute -right-0.5 -bottom-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-[var(--chat-panel-bg,#FFFFFF)] bg-[#36558F] text-xs font-bold text-white md:hidden"
+                  >
                     +
-                  </span>
+                  </button>
                 </div>
-                <div className="min-w-0">
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (
+                      myStatuses.length === 0 &&
+                      typeof window !== "undefined" &&
+                      window.innerWidth < 768
+                    ) {
+                      onSetMobileAddStep("gallery");
+                    } else {
+                      handleSelectStatus("self");
+                    }
+                  }}
+                  className="min-w-0 flex-1 text-left"
+                >
                   <p className="truncate text-[15px] font-bold text-[var(--chat-text)] md:text-sm">
                     My status
                   </p>
                   <p className="truncate text-xs text-[var(--chat-text-muted)]">
                     {isAddingDesktop
                       ? "Adding a new update"
-                      : myStatuses[0]?.caption ||
-                        myStatuses[0]?.text ||
-                        myNote ||
-                        "Tap to add a status update"}
+                      : myStatuses.length > 0
+                        ? `${myStatuses.length} update${myStatuses.length > 1 ? "s" : ""} · ${myStatuses[0].timeLabel}`
+                        : myNote || "Tap to add a status update"}
                   </p>
-                </div>
-              </button>
+                </button>
+              </div>
 
               <button
                 type="button"
@@ -321,7 +400,6 @@ export function ChatStatusPanel({
 
           {/* Scrollable Recent Updates & Viewed Sections */}
           <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-28 md:pb-4">
-            {/* RECENT UPDATES */}
             <div>
               <p className="px-1 pb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
                 Recent Updates
@@ -337,6 +415,8 @@ export function ChatStatusPanel({
                 <div className="space-y-1.5 md:space-y-2">
                   {recentThreads.map((t) => {
                     const isSelected = !isAddingDesktop && selectedKey === t.id;
+                    const peerItems = peerStatuses[t.peerId] ?? [];
+                    const latestPeer = peerItems[0];
                     return (
                       <button
                         key={t.id}
@@ -349,7 +429,11 @@ export function ChatStatusPanel({
                         }`}
                       >
                         <div
-                          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-sm font-bold text-[#232234] ring-[2.5px] ring-[#4B6396] ring-offset-2 ring-offset-[var(--chat-panel-bg,#FFFFFF)] md:h-10 md:w-10 md:text-xs`}
+                          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-sm font-bold text-[#232234] ring-[2.5px] ${
+                            peerItems.length > 0
+                              ? "ring-[#36558F]"
+                              : "ring-[#9AA6B8]/60"
+                          } ring-offset-2 ring-offset-[var(--chat-panel-bg,#FFFFFF)] md:h-10 md:w-10 md:text-xs`}
                         >
                           <AvatarContent
                             avatarUrl={t.avatarUrl}
@@ -362,7 +446,9 @@ export function ChatStatusPanel({
                             {t.name}
                           </p>
                           <p className="truncate text-xs text-[var(--chat-text-muted)]">
-                            {t.lastMessageTime || "Recently"}
+                            {latestPeer
+                              ? `${peerItems.length} update${peerItems.length > 1 ? "s" : ""} · ${latestPeer.timeLabel}`
+                              : t.lastMessageTime || "Recently"}
                           </p>
                         </div>
                       </button>
@@ -372,7 +458,6 @@ export function ChatStatusPanel({
               )}
             </div>
 
-            {/* VIEWED */}
             {viewedThreads.length > 0 && (
               <div>
                 <p className="px-1 pb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
@@ -381,6 +466,7 @@ export function ChatStatusPanel({
                 <div className="space-y-1.5 md:space-y-2">
                   {viewedThreads.map((t) => {
                     const isSelected = !isAddingDesktop && selectedKey === t.id;
+                    const peerItems = peerStatuses[t.peerId] ?? [];
                     return (
                       <button
                         key={t.id}
@@ -406,7 +492,9 @@ export function ChatStatusPanel({
                             {t.name}
                           </p>
                           <p className="truncate text-xs text-[var(--chat-text-muted)]">
-                            {t.lastMessageTime || "Viewed"}
+                            {peerItems[0]?.timeLabel ||
+                              t.lastMessageTime ||
+                              "Viewed"}
                           </p>
                         </div>
                       </button>
@@ -418,12 +506,12 @@ export function ChatStatusPanel({
           </div>
         </div>
 
-        {/* Mobile Floating Pen + Camera Action Buttons (sts1.png) */}
+        {/* Mobile Floating Pen + Camera Action Buttons */}
         {!mobileAddStep && (
           <div className="fixed right-4 bottom-[108px] z-30 flex flex-col items-center gap-3 md:hidden">
             <button
               type="button"
-              onClick={() => setMobileAddStep("text")}
+              onClick={() => onSetMobileAddStep("text")}
               aria-label="Create text status"
               className="flex h-11 w-11 items-center justify-center rounded-full bg-[#E6ECE9] text-[#232234] shadow-md transition active:scale-95"
             >
@@ -444,7 +532,7 @@ export function ChatStatusPanel({
 
             <button
               type="button"
-              onClick={() => setMobileAddStep("gallery")}
+              onClick={() => onSetMobileAddStep("gallery")}
               aria-label="Add photo or video status"
               className="flex h-14 w-14 items-center justify-center rounded-full bg-[#36558F] text-white shadow-[0_10px_24px_rgba(54,85,143,0.38)] transition active:scale-95"
             >
@@ -466,7 +554,7 @@ export function ChatStatusPanel({
         )}
       </section>
 
-      {/* Right Column on Desktop: EITHER Add Status (addsts.png) OR Status Viewer */}
+      {/* Right Column on Desktop: Add Status OR Status Viewer */}
       {isAddingDesktop ? (
         <AddStatusDesktop
           onCancel={() => setIsAddingDesktop(false)}
@@ -475,13 +563,11 @@ export function ChatStatusPanel({
       ) : (
         <section
           style={{
-            background:
-              activeSlide?.kind === "text" ? storyBg : "#15151E",
+            background: activeSlide?.kind === "text" ? storyBg : "#15151E",
           }}
           className={`relative flex h-full flex-1 flex-col justify-between overflow-hidden p-4 text-white shadow-[0_14px_36px_rgba(35,34,52,0.14)] sm:p-6 md:rounded-[26px] ${showMobileViewer ? "flex" : "hidden md:flex"
             }`}
         >
-          {/* Fullscreen image/video background when viewing a media status */}
           {activeSlide?.kind === "image" && activeSlide.mediaUrl && (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -495,9 +581,9 @@ export function ChatStatusPanel({
               src={activeSlide.mediaUrl}
               autoPlay
               loop
-              muted
               playsInline
-              className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+              controls
+              className="relative z-10 my-auto max-h-[65dvh] w-full rounded-2xl object-contain"
             />
           )}
 
@@ -513,10 +599,11 @@ export function ChatStatusPanel({
                   className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/30"
                 >
                   <span
-                    className={`block h-full rounded-full transition-all duration-300 ${idx <= slideIndex % slides.length
-                      ? "w-full bg-white"
-                      : "w-0 bg-white"
-                      }`}
+                    className={`block h-full rounded-full transition-all duration-300 ${
+                      idx <= slideIndex % slides.length
+                        ? "w-full bg-white"
+                        : "w-0 bg-white"
+                    }`}
                   />
                 </button>
               ))}
@@ -555,44 +642,60 @@ export function ChatStatusPanel({
                 </div>
               </div>
 
-              {!isViewingSelf ? (
-                <button
-                  type="button"
-                  onClick={() => onOpenChatThread(selectedThread.id)}
-                  className="shrink-0 rounded-full bg-white/18 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-white/28"
-                >
-                  Open chat
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setIsAddingDesktop(true)}
-                  className="shrink-0 rounded-full bg-white/18 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-white/28"
-                >
-                  + Add status
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {isViewingSelf &&
+                  activeSlide &&
+                  activeSlide.id !== "self-note" && (
+                    <button
+                      type="button"
+                      disabled={deletingStatus}
+                      onClick={() => void handleDeleteMyStatus(activeSlide.id)}
+                      className="shrink-0 rounded-full bg-red-500/80 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-red-600 disabled:opacity-50"
+                    >
+                      {deletingStatus ? "Deleting..." : "Delete"}
+                    </button>
+                  )}
+
+                {!isViewingSelf ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenChatThread(selectedThread.id)}
+                    className="shrink-0 rounded-full bg-white/18 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-white/28"
+                  >
+                    Open chat
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleOpenAddStatus}
+                    className="shrink-0 rounded-full bg-white/18 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-white/28"
+                  >
+                    + Add status
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Center Status Message or Caption */}
-          <div
-            onClick={() =>
-              setSlideIndex((prev) => (prev + 1) % Math.max(1, slides.length))
-            }
-            className="relative z-10 my-auto flex cursor-pointer items-center justify-center px-4 py-8 text-center sm:px-12"
-          >
-            {activeSlide?.kind === "text" && (
+          {/* Center Status Message (for text slides) */}
+          {activeSlide?.kind === "text" && (
+            <div
+              onClick={() =>
+                setSlideIndex((prev) => (prev + 1) % Math.max(1, slides.length))
+              }
+              className="relative z-10 my-auto flex cursor-pointer items-center justify-center px-4 py-8 text-center sm:px-12"
+            >
               <p
-                className={`max-w-xl text-2xl leading-snug tracking-tight text-white drop-shadow-xs sm:text-3xl lg:text-[34px] ${activeSlide.fontClass ?? "font-extrabold"
-                  }`}
+                className={`max-w-xl text-2xl leading-snug tracking-tight text-white drop-shadow-xs sm:text-3xl lg:text-[34px] ${
+                  activeSlide.fontClass ?? "font-extrabold"
+                }`}
               >
                 {activeSlide.text}
               </p>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* Bottom Caption (for media) + White Reply Pill */}
+          {/* Bottom Caption + White Reply Pill */}
           <div className="relative z-10">
             {activeSlide?.kind !== "text" && activeSlide?.caption && (
               <p className="mb-3 text-center text-sm font-semibold text-white drop-shadow">
@@ -621,7 +724,7 @@ export function ChatStatusPanel({
                 }}
                 placeholder={
                   isViewingSelf
-                    ? "Update your status..."
+                    ? "Post a quick text status..."
                     : `Reply to ${selectedThread.name}`
                 }
                 className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-[#232234] outline-none placeholder:text-[#7D828C]"
@@ -646,11 +749,11 @@ export function ChatStatusPanel({
         </section>
       )}
 
-      {/* Mobile Fullscreen Add Status Flow (sts2.png, sts3.png, sts4.png) */}
+      {/* Mobile Fullscreen Add Status Flow */}
       {mobileAddStep && (
         <AddStatusMobileFlow
           initialStep={mobileAddStep}
-          onClose={() => setMobileAddStep(null)}
+          onClose={() => onSetMobileAddStep(null)}
           onPublish={handlePublishStatus}
         />
       )}

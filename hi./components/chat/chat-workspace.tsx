@@ -227,6 +227,10 @@ export function ChatWorkspace({
     useState(false);
   const [showMobileCallsDetail, setShowMobileCallsDetail] = useState(false);
   const [showMobileStatusViewer, setShowMobileStatusViewer] = useState(false);
+  const [mobileStatusAddStep, setMobileStatusAddStep] = useState<
+    "gallery" | "text" | "camera" | null
+  >(null);
+  const [statusRefreshSignal, setStatusRefreshSignal] = useState(0);
   const [mobileSaveContactOpen, setMobileSaveContactOpen] = useState(false);
   const [profilePhotoOpen, setProfilePhotoOpen] = useState(false);
   const [hieeAiOpen, setHieeAiOpen] = useState(false);
@@ -349,6 +353,20 @@ export function ChatWorkspace({
   const [deleteTargetMsg, setDeleteTargetMsg] =
     useState<SerializedMessage | null>(null);
   const [deletingMsg, setDeletingMsg] = useState(false);
+  const [threadMenu, setThreadMenu] = useState<{
+    thread: SerializedThread;
+    x?: number;
+    y?: number;
+  } | null>(null);
+  const [threadConfirmAction, setThreadConfirmAction] = useState<{
+    thread: SerializedThread;
+    mode: "clear" | "delete";
+  } | null>(null);
+  const [deletingThread, setDeletingThread] = useState(false);
+  const [swipeReply, setSwipeReply] = useState<{
+    msgId: string;
+    offset: number;
+  } | null>(null);
   const [voiceStatus, setVoiceStatus] = useState<
     "idle" | "recording" | "preview"
   >("idle");
@@ -368,7 +386,16 @@ export function ChatWorkspace({
     Map<string, ReturnType<typeof setTimeout>>
   >(new Map());
   const lastTypingEmitRef = useRef(0);
-  const messageInputRef = useRef<HTMLInputElement>(null);
+  const messageInputRef = useRef<HTMLTextAreaElement>(null);
+  const msgSwipeRef = useRef<{
+    msgId: string;
+    startX: number;
+    startY: number;
+    locked: "h" | "v" | null;
+    triggered: boolean;
+    offset: number;
+  } | null>(null);
+  const suppressBubbleClickRef = useRef(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -377,6 +404,9 @@ export function ChatWorkspace({
   const voiceTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const voiceDurationRef = useRef(0);
   const voiceSendOnStopRef = useRef(false);
+  const threadLongPressTimerRef = useRef<number | null>(null);
+  const threadLongPressFiredRef = useRef(false);
+  const threadTouchOriginRef = useRef<{ x: number; y: number } | null>(null);
 
   const canGoBackInApp = Boolean(
     lightboxImageUrl ||
@@ -386,12 +416,15 @@ export function ChatWorkspace({
       profilePhotoOpen ||
       mobileSaveContactOpen ||
       newChatOpen ||
+      threadConfirmAction ||
+      threadMenu ||
       deleteTargetMsg ||
       activeModal ||
       emojiMenuOpen ||
       actionMsgId ||
       reactingMsgId ||
       editingNote ||
+      mobileStatusAddStep ||
       showMobileStatusViewer ||
       showMobileAddContact ||
       showMobileSettingsDetail ||
@@ -431,6 +464,14 @@ export function ChatWorkspace({
       setNewChatOpen(false);
       return true;
     }
+    if (threadConfirmAction) {
+      setThreadConfirmAction(null);
+      return true;
+    }
+    if (threadMenu) {
+      setThreadMenu(null);
+      return true;
+    }
     if (deleteTargetMsg) {
       setDeleteTargetMsg(null);
       return true;
@@ -450,6 +491,10 @@ export function ChatWorkspace({
     }
     if (editingNote) {
       setEditingNote(false);
+      return true;
+    }
+    if (mobileStatusAddStep) {
+      setMobileStatusAddStep(null);
       return true;
     }
     if (showMobileStatusViewer) {
@@ -490,6 +535,7 @@ export function ChatWorkspace({
     activeModal,
     cameraOpen,
     deleteTargetMsg,
+    threadConfirmAction,
     editingNote,
     emojiMenuOpen,
     hieeAiOpen,
@@ -506,6 +552,8 @@ export function ChatWorkspace({
     showMobileCallsDetail,
     showMobileSettingsDetail,
     showMobileStatusViewer,
+    mobileStatusAddStep,
+    threadMenu,
     viewingDocument,
   ]);
 
@@ -1064,6 +1112,52 @@ export function ChatWorkspace({
 
     inboxChannel.on(
       "broadcast",
+      { event: "chat:thread-deleted" },
+      ({ payload: rawPayload }) => {
+        const payload = rawPayload as {
+          conversationId: string;
+          isSelfChat?: boolean;
+          mode?: "clear" | "delete";
+        };
+        if (!payload?.conversationId) return;
+
+        setMessagesByThread((prev) => ({
+          ...prev,
+          [payload.conversationId]: [],
+        }));
+
+        if (payload.isSelfChat || payload.mode === "clear") {
+          setThreads((prev) =>
+            prev.map((t) =>
+              t.id === payload.conversationId
+                ? {
+                  ...t,
+                  lastMessageText: "No messages yet",
+                  lastMessageSenderIsMe: false,
+                  lastMessageRead: false,
+                  unreadCount: 0,
+                  pinnedMessageId: null,
+                  pinnedText: null,
+                }
+                : t
+            )
+          );
+          return;
+        }
+
+        setThreads((prev) => {
+          const next = prev.filter((t) => t.id !== payload.conversationId);
+          if (selectedIdRef.current === payload.conversationId) {
+            setSelectedId(next[0]?.id ?? null);
+            setMobileShowChat(false);
+          }
+          return next;
+        });
+      }
+    );
+
+    inboxChannel.on(
+      "broadcast",
       { event: "chat:messages-read" },
       ({ payload: rawPayload }) => {
         const payload = rawPayload as { conversationId: string };
@@ -1082,6 +1176,14 @@ export function ChatWorkspace({
               : t
           )
         );
+      }
+    );
+
+    inboxChannel.on(
+      "broadcast",
+      { event: "chat:status-updated" },
+      () => {
+        setStatusRefreshSignal((prev) => prev + 1);
       }
     );
 
@@ -1278,6 +1380,31 @@ export function ChatWorkspace({
     },
     [activeThread, user.id]
   );
+
+  function focusMessageInput() {
+    const el = messageInputRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      messageInputRef.current?.focus({ preventScroll: true });
+    });
+  }
+
+  function triggerReplyToMessage(msg: SerializedMessage) {
+    setEditingMessage(null);
+    setReplyTo(msg);
+    setActionMsgId(null);
+    setReactingMsgId(null);
+    focusMessageInput();
+  }
+
+  useEffect(() => {
+    const el = messageInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const nextHeight = Math.min(Math.max(el.scrollHeight, 36), 144);
+    el.style.height = `${nextHeight}px`;
+  }, [draft, editingMessage, activeThread?.id]);
 
   function handleDraftChange(value: string) {
     setDraft(value);
@@ -1718,9 +1845,7 @@ export function ChatWorkspace({
     setReplyTo(null);
     setEditingMessage(msg);
     setDraft(msg.text);
-    setTimeout(() => {
-      messageInputRef.current?.focus();
-    }, 0);
+    focusMessageInput();
   }
 
   function cancelEditMessage() {
@@ -1888,13 +2013,167 @@ export function ChatWorkspace({
     }
   }
 
+  function clearThreadLongPressTimer() {
+    if (threadLongPressTimerRef.current !== null) {
+      window.clearTimeout(threadLongPressTimerRef.current);
+      threadLongPressTimerRef.current = null;
+    }
+    threadTouchOriginRef.current = null;
+  }
+
+  function startThreadLongPress(
+    thread: SerializedThread,
+    event: React.TouchEvent<HTMLButtonElement>
+  ) {
+    clearThreadLongPressTimer();
+    threadLongPressFiredRef.current = false;
+    const touch = event.touches[0];
+    if (touch) {
+      threadTouchOriginRef.current = { x: touch.clientX, y: touch.clientY };
+    }
+    threadLongPressTimerRef.current = window.setTimeout(() => {
+      threadLongPressTimerRef.current = null;
+      threadLongPressFiredRef.current = true;
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        try {
+          navigator.vibrate(25);
+        } catch {
+          // Ignore vibration errors.
+        }
+      }
+      setThreadMenu({ thread });
+    }, 450);
+  }
+
+  function handleThreadTouchMove(event: React.TouchEvent<HTMLButtonElement>) {
+    const origin = threadTouchOriginRef.current;
+    const touch = event.touches[0];
+    if (!origin || !touch) return;
+    if (
+      Math.abs(touch.clientX - origin.x) > 10 ||
+      Math.abs(touch.clientY - origin.y) > 10
+    ) {
+      clearThreadLongPressTimer();
+    }
+  }
+
+  function openThreadContextMenu(
+    thread: SerializedThread,
+    event: React.MouseEvent<HTMLButtonElement>
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    clearThreadLongPressTimer();
+    if (threadLongPressFiredRef.current) {
+      threadLongPressFiredRef.current = false;
+      return;
+    }
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setThreadMenu({ thread });
+      return;
+    }
+    const menuWidth = 210;
+    const menuHeight = 165;
+    const x =
+      typeof window !== "undefined"
+        ? Math.min(event.clientX, window.innerWidth - menuWidth - 12)
+        : event.clientX;
+    const y =
+      typeof window !== "undefined"
+        ? Math.min(event.clientY, window.innerHeight - menuHeight - 12)
+        : event.clientY;
+    setThreadMenu({ thread, x: Math.max(12, x), y: Math.max(12, y) });
+  }
+
+  async function handleConfirmThreadAction() {
+    if (!threadConfirmAction || deletingThread) return;
+    const { thread: target, mode } = threadConfirmAction;
+    setDeletingThread(true);
+    setSendError(null);
+
+    try {
+      const response = await fetch(
+        `/api/chat/threads/${target.id}?mode=${mode}`,
+        {
+          method: "DELETE",
+        }
+      );
+      const data = (await response.json().catch(() => ({}))) as {
+        isSelfChat?: boolean;
+        mode?: "clear" | "delete";
+        error?: string;
+      };
+
+      if (!response.ok) {
+        throw new Error(
+          data.error ||
+            (mode === "clear"
+              ? "Could not clear chat."
+              : "Could not delete chat.")
+        );
+      }
+
+      setMessagesByThread((prev) => ({
+        ...prev,
+        [target.id]: [],
+      }));
+
+      if (
+        mode === "clear" ||
+        data.mode === "clear" ||
+        data.isSelfChat ||
+        target.isSelf
+      ) {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === target.id
+              ? {
+                ...t,
+                lastMessageText: "No messages yet",
+                lastMessageSenderIsMe: false,
+                lastMessageRead: false,
+                unreadCount: 0,
+                pinnedMessageId: null,
+                pinnedText: null,
+              }
+              : t
+          )
+        );
+      } else {
+        setThreads((prev) => {
+          const next = prev.filter((t) => t.id !== target.id);
+          if (selectedId === target.id) {
+            setSelectedId(next[0]?.id ?? null);
+            setMobileShowChat(false);
+          }
+          return next;
+        });
+      }
+
+      setThreadConfirmAction(null);
+      setThreadMenu(null);
+    } catch (err) {
+      setSendError(
+        err instanceof Error
+          ? err.message
+          : mode === "clear"
+            ? "Could not clear chat."
+            : "Could not delete chat."
+      );
+    } finally {
+      setDeletingThread(false);
+    }
+  }
+
   function handleSendMessage(event: React.FormEvent) {
     event.preventDefault();
     if (editingMessage) {
       void handleSaveEditMessage();
+      focusMessageInput();
       return;
     }
     void sendPayload(draft);
+    focusMessageInput();
   }
 
   async function handleToggleReaction(messageId: string, emoji: string) {
@@ -2717,6 +2996,9 @@ export function ChatWorkspace({
           user={user}
           myNote={myNote}
           threads={threads}
+          refreshSignal={statusRefreshSignal}
+          mobileAddStep={mobileStatusAddStep}
+          onSetMobileAddStep={setMobileStatusAddStep}
           onEditMyStatus={() => {
             setNoteDraft(myNote);
             setEditingNote(true);
@@ -3042,8 +3324,20 @@ export function ChatWorkspace({
                     <button
                       key={thread.id}
                       type="button"
-                      onClick={() => selectThread(thread.id)}
-                      className={`flex w-full items-center gap-3.5 rounded-[20px] px-3.5 py-3 text-left transition ${isSelected
+                      onClick={() => {
+                        if (threadLongPressFiredRef.current) {
+                          threadLongPressFiredRef.current = false;
+                          return;
+                        }
+                        selectThread(thread.id);
+                      }}
+                      onContextMenu={(e) => openThreadContextMenu(thread, e)}
+                      onTouchStart={(e) => startThreadLongPress(thread, e)}
+                      onTouchMove={handleThreadTouchMove}
+                      onTouchEnd={clearThreadLongPressTimer}
+                      onTouchCancel={clearThreadLongPressTimer}
+                      style={{ WebkitTouchCallout: "none" }}
+                      className={`flex w-full select-none items-center gap-3.5 rounded-[20px] px-3.5 py-3 text-left transition ${isSelected
                         ? "bg-[var(--chat-surface-strong)]"
                         : "hover:bg-[var(--chat-surface)]"
                         }`}
@@ -3378,9 +3672,22 @@ export function ChatWorkspace({
                       portalTarget={workspaceEl}
                       triggerClassName="h-9 w-9 bg-[var(--chat-header-btn-bg,var(--chat-surface))] text-[var(--chat-text)] shadow-[0_2px_8px_rgba(35,34,52,0.06)] hover:opacity-85 sm:h-10 sm:w-10"
                       contactName={activeThread.name}
+                      isSelfChat={activeThread.isSelf}
                       isMuted={isActiveMuted}
                       isBlocked={isActiveBlocked}
                       activeThemeId={activeThemeId}
+                      onClearChat={() =>
+                        setThreadConfirmAction({
+                          thread: activeThread,
+                          mode: "clear",
+                        })
+                      }
+                      onDeleteChat={() =>
+                        setThreadConfirmAction({
+                          thread: activeThread,
+                          mode: "delete",
+                        })
+                      }
                       onViewContact={() => {
                         setMobileProfileTarget("contact");
                         setDesktopProfileMode("contact");
@@ -3516,13 +3823,142 @@ export function ChatWorkspace({
                         );
                         const canEditText = isMe && !isDeleted && !isMediaMsg;
                         const canDeleteEveryone = isMe && !isDeleted;
+                        const canSwipeReply =
+                          !isDeleted && !msg.id.startsWith("temp_");
+                        const isSwipingThis = swipeReply?.msgId === msg.id;
+                        const swipeOffset = isSwipingThis
+                          ? swipeReply.offset
+                          : 0;
+                        const swipeReady = Math.abs(swipeOffset) >= 44;
 
                         return (
                           <div
                             key={msg.id}
-                            className={`group flex items-end gap-2 ${isMe ? "justify-end" : "justify-start"
+                            onTouchStart={
+                              canSwipeReply
+                                ? (e) => {
+                                    if (e.touches.length !== 1) return;
+                                    const targetEl = e.target as HTMLElement | null;
+                                    if (
+                                      targetEl?.closest(
+                                        "video, audio, input, textarea"
+                                      )
+                                    ) {
+                                      return;
+                                    }
+                                    const t = e.touches[0];
+                                    msgSwipeRef.current = {
+                                      msgId: msg.id,
+                                      startX: t.clientX,
+                                      startY: t.clientY,
+                                      locked: null,
+                                      triggered: false,
+                                      offset: 0,
+                                    };
+                                  }
+                                : undefined
+                            }
+                            onTouchMove={
+                              canSwipeReply
+                                ? (e) => {
+                                    const s = msgSwipeRef.current;
+                                    if (!s || s.msgId !== msg.id) return;
+                                    if (e.touches.length !== 1) return;
+                                    const t = e.touches[0];
+                                    const dx = t.clientX - s.startX;
+                                    const dy = t.clientY - s.startY;
+                                    if (!s.locked) {
+                                      if (
+                                        Math.abs(dx) < 8 &&
+                                        Math.abs(dy) < 8
+                                      ) {
+                                        return;
+                                      }
+                                      s.locked =
+                                        Math.abs(dy) >= Math.abs(dx)
+                                          ? "v"
+                                          : "h";
+                                    }
+                                    if (s.locked !== "h") return;
+                                    const clamped = Math.max(
+                                      -64,
+                                      Math.min(64, dx)
+                                    );
+                                    s.offset = clamped;
+                                    if (
+                                      Math.abs(clamped) >= 44 &&
+                                      !s.triggered
+                                    ) {
+                                      s.triggered = true;
+                                      if (typeof navigator !== "undefined") {
+                                        navigator.vibrate?.(12);
+                                      }
+                                    }
+                                    setSwipeReply({
+                                      msgId: msg.id,
+                                      offset: clamped,
+                                    });
+                                  }
+                                : undefined
+                            }
+                            onTouchEnd={
+                              canSwipeReply
+                                ? (e) => {
+                                    const s = msgSwipeRef.current;
+                                    if (!s || s.msgId !== msg.id) return;
+                                    const wasHorizontal = s.locked === "h";
+                                    const finalOffset = s.offset;
+                                    msgSwipeRef.current = null;
+                                    setSwipeReply(null);
+                                    if (wasHorizontal) {
+                                      e.preventDefault();
+                                      suppressBubbleClickRef.current = true;
+                                      setTimeout(() => {
+                                        suppressBubbleClickRef.current = false;
+                                      }, 180);
+                                      if (Math.abs(finalOffset) >= 44) {
+                                        triggerReplyToMessage(msg);
+                                      }
+                                    }
+                                  }
+                                : undefined
+                            }
+                            onTouchCancel={
+                              canSwipeReply
+                                ? () => {
+                                    msgSwipeRef.current = null;
+                                    setSwipeReply(null);
+                                  }
+                                : undefined
+                            }
+                            className={`group relative flex touch-pan-y items-end gap-2 ${isMe ? "justify-end" : "justify-start"
                               }`}
                           >
+                            {isSwipingThis && Math.abs(swipeOffset) > 10 && (
+                              <div
+                                aria-hidden="true"
+                                className={`pointer-events-none absolute top-1/2 z-10 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border shadow-sm transition-transform ${
+                                  swipeOffset > 0 ? "left-1" : "right-1"
+                                } ${
+                                  swipeReady
+                                    ? "scale-110 border-[var(--chat-accent)] bg-[var(--chat-accent)] text-white"
+                                    : "scale-95 border-[var(--chat-border)] bg-[var(--chat-surface-strong)] text-[var(--chat-accent-soft)]"
+                                }`}
+                              >
+                                <svg
+                                  viewBox="0 0 24 24"
+                                  className="h-4 w-4"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2.2"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                >
+                                  <polyline points="9 17 4 12 9 7" />
+                                  <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+                                </svg>
+                              </div>
+                            )}
                             {!isMe && (
                               <div
                                 className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${activeThread.avatarBg} text-[11px] font-bold text-[#232234] shadow-xs`}
@@ -3541,7 +3977,7 @@ export function ChatWorkspace({
                                   <>
                                     <button
                                       type="button"
-                                      onClick={() => setReplyTo(msg)}
+                                      onClick={() => triggerReplyToMessage(msg)}
                                       title="Reply"
                                       className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
                                     >
@@ -3652,7 +4088,18 @@ export function ChatWorkspace({
                               </div>
                             )}
 
-                            <div className="relative max-w-[82%] sm:max-w-[70%]">
+                            <div
+                              style={
+                                isSwipingThis
+                                  ? { transform: `translateX(${swipeOffset}px)` }
+                                  : undefined
+                              }
+                              className={`relative max-w-[82%] sm:max-w-[70%] ${
+                                isSwipingThis
+                                  ? ""
+                                  : "transition-transform duration-150"
+                              }`}
+                            >
                               {reactingMsgId === msg.id && !isDeleted && (
                                 <div
                                   className={`absolute -top-10 z-20 flex items-center gap-1 rounded-full border border-[var(--chat-border)] bg-[var(--chat-popover-bg)] px-2.5 py-1 shadow-xl backdrop-blur-md ${isMe ? "right-0" : "left-0"
@@ -3696,10 +4143,7 @@ export function ChatWorkspace({
                                       <span className="h-3.5 w-px bg-[var(--chat-border)]" />
                                       <button
                                         type="button"
-                                        onClick={() => {
-                                          setReplyTo(msg);
-                                          setActionMsgId(null);
-                                        }}
+                                        onClick={() => triggerReplyToMessage(msg)}
                                         className="px-1.5 text-xs font-semibold text-[var(--chat-accent-soft)]"
                                       >
                                         Reply
@@ -3763,6 +4207,7 @@ export function ChatWorkspace({
                                 <div
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    if (suppressBubbleClickRef.current) return;
                                     setActionMsgId(showActionBar ? null : msg.id);
                                   }}
                                   onDoubleClick={() => {
@@ -3832,7 +4277,7 @@ export function ChatWorkspace({
                                     msg.text !== "📷 Photo" &&
                                     msg.text !== "🎥 Video" &&
                                     msg.text !== "📎 Shared an attachment" && (
-                                      <p className="mt-2 px-1.5 text-sm leading-relaxed whitespace-pre-wrap">
+                                      <p className="mt-2 px-1.5 text-sm leading-relaxed whitespace-pre-wrap break-words">
                                         {msg.text}
                                       </p>
                                     )}
@@ -3867,6 +4312,7 @@ export function ChatWorkspace({
                                 <div
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    if (suppressBubbleClickRef.current) return;
                                     setActionMsgId(showActionBar ? null : msg.id);
                                   }}
                                   onDoubleClick={() => {
@@ -3947,7 +4393,7 @@ export function ChatWorkspace({
                                     </div>
                                   ) : (
                                     <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-0.5">
-                                      <p className="whitespace-pre-wrap">{msg.text}</p>
+                                      <p className="whitespace-pre-wrap break-words">{msg.text}</p>
                                       <span
                                         style={{
                                           color: isMe
@@ -4010,7 +4456,7 @@ export function ChatWorkspace({
                                   <>
                                     <button
                                       type="button"
-                                      onClick={() => setReplyTo(msg)}
+                                      onClick={() => triggerReplyToMessage(msg)}
                                       title="Reply"
                                       className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--chat-border)] bg-[var(--chat-surface)] text-xs text-[var(--chat-text-muted)] backdrop-blur-md hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
                                     >
@@ -4319,13 +4765,15 @@ export function ChatWorkspace({
                         />
                       )}
 
-                      <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full border border-[var(--chat-border)] bg-[var(--chat-panel-bg,var(--chat-surface))] py-1.5 pr-1.5 pl-2.5 shadow-[0_8px_24px_rgba(35,34,52,0.10)] focus-within:ring-2 focus-within:ring-[var(--chat-accent)]/25 sm:gap-1.5 sm:pl-3">
+                      <div className="flex min-w-0 flex-1 items-end gap-1 rounded-[24px] border border-[var(--chat-border)] bg-[var(--chat-panel-bg,var(--chat-surface))] py-1.5 pr-1.5 pl-2.5 shadow-[0_8px_24px_rgba(35,34,52,0.10)] focus-within:ring-2 focus-within:ring-[var(--chat-accent)]/25 sm:gap-1.5 sm:pl-3">
                         <button
                           type="button"
+                          onPointerDown={(e) => e.preventDefault()}
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={() => setEmojiMenuOpen((prev) => !prev)}
                           aria-label="Insert emoji"
                           title="Emojis"
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
+                          className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
                         >
                           <svg
                             aria-hidden="true"
@@ -4344,16 +4792,33 @@ export function ChatWorkspace({
                           </svg>
                         </button>
 
-                        <input
+                        <textarea
                           ref={messageInputRef}
-                          type="text"
+                          rows={1}
                           value={draft}
+                          enterKeyHint={enterKeySends ? "send" : "enter"}
                           onChange={(e) => handleDraftChange(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (
+                              e.key === "Enter" &&
+                              !e.shiftKey &&
+                              !e.nativeEvent.isComposing &&
+                              enterKeySends
+                            ) {
+                              e.preventDefault();
+                              if (editingMessage) {
+                                void handleSaveEditMessage();
+                              } else {
+                                void sendPayload(draft);
+                              }
+                              focusMessageInput();
+                            }
+                          }}
                           onBlur={() => emitTyping(false)}
                           placeholder={
                             editingMessage ? "Edit your message..." : "Type a message..."
                           }
-                          className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-[var(--chat-text)] outline-none placeholder:text-[var(--chat-text-faint)]"
+                          className="max-h-36 min-h-[36px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-2 text-sm leading-5 whitespace-pre-wrap break-words text-[var(--chat-text)] outline-none placeholder:text-[var(--chat-text-faint)]"
                         />
 
                         <button
@@ -4362,7 +4827,7 @@ export function ChatWorkspace({
                           onClick={() => fileInputRef.current?.click()}
                           aria-label="Send media or file"
                           title="Send Photo, Video, or File"
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-50 sm:h-9 sm:w-9"
+                          className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-50 sm:h-9 sm:w-9"
                         >
                           <svg
                             aria-hidden="true"
@@ -4384,7 +4849,7 @@ export function ChatWorkspace({
                           onClick={() => setCameraOpen(true)}
                           aria-label="Open camera to take photo"
                           title="Take Photo with Camera"
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-50 sm:h-9 sm:w-9"
+                          className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-50 sm:h-9 sm:w-9"
                         >
                           <svg
                             aria-hidden="true"
@@ -4405,6 +4870,8 @@ export function ChatWorkspace({
                           <button
                             type="submit"
                             disabled={sending}
+                            onPointerDown={(e) => e.preventDefault()}
+                            onMouseDown={(e) => e.preventDefault()}
                             aria-label="Send message"
                             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--chat-accent)] text-white shadow-sm transition hover:bg-[var(--chat-accent-hover)] active:scale-95 disabled:opacity-60 sm:h-10 sm:w-10"
                           >
@@ -4829,14 +5296,14 @@ export function ChatWorkspace({
           </div>
         </div>
       )}
-      {/* Camera Photo Capture Modal */}
+      {/* Camera Photo / Video Capture Modal */}
       <CameraCaptureModal
         open={cameraOpen}
         sending={sending}
         onClose={() => setCameraOpen(false)}
         onPickFromDevice={() => fileInputRef.current?.click()}
-        onSendPhoto={(file, caption) =>
-          uploadAndSendFile(file, caption, "image")
+        onSendPhoto={(file, caption, kind) =>
+          uploadAndSendFile(file, caption, kind ?? "image")
         }
       />
 
@@ -4850,6 +5317,166 @@ export function ChatWorkspace({
           setPendingMediaFile(null);
         }}
       />
+
+      {/* Chat Thread Context Menu (Desktop two-finger/right-click & Mobile long-press) */}
+      {threadMenu && (
+        <div
+          onClick={() => setThreadMenu(null)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-4 backdrop-blur-[2px] md:block md:bg-transparent md:p-0 md:backdrop-blur-none"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={
+              threadMenu.x !== undefined && threadMenu.y !== undefined
+                ? { left: threadMenu.x, top: threadMenu.y }
+                : undefined
+            }
+            className={`auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg,var(--chat-modal-bg))] p-2 text-[var(--chat-text)] shadow-[0_20px_50px_rgba(0,0,0,0.28)] md:w-[210px] md:rounded-2xl ${
+              threadMenu.x !== undefined && threadMenu.y !== undefined
+                ? "md:fixed"
+                : "md:mx-auto md:mt-24"
+            }`}
+          >
+            <div className="border-b border-[var(--chat-border)] px-3 py-2">
+              <p className="truncate text-xs font-bold text-[var(--chat-text)]">
+                {threadMenu.thread.name}
+              </p>
+              <p className="truncate text-[11px] text-[var(--chat-text-muted)]">
+                {threadMenu.thread.handle}
+              </p>
+            </div>
+
+            <div className="mt-1 space-y-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = threadMenu.thread;
+                  setThreadMenu(null);
+                  selectThread(target.id);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+              >
+                <span>Open chat</span>
+              </button>
+
+              {!threadMenu.thread.isSelf && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = threadMenu.thread.id;
+                    setThreadMenu(null);
+                    setMutedThreadIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    });
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+                >
+                  <span>
+                    {mutedThreadIds.has(threadMenu.thread.id)
+                      ? "Unmute notifications"
+                      : "Mute notifications"}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = threadMenu.thread;
+                  setThreadMenu(null);
+                  setThreadConfirmAction({ thread: target, mode: "clear" });
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+              >
+                <span>
+                  {threadMenu.thread.isSelf ? "Clear messages" : "Clear chat"}
+                </span>
+              </button>
+
+              {!threadMenu.thread.isSelf && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = threadMenu.thread;
+                    setThreadMenu(null);
+                    setThreadConfirmAction({ thread: target, mode: "delete" });
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-bold text-[#D93848] transition hover:bg-red-500/12"
+                >
+                  <span>Delete chat</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setThreadMenu(null)}
+                className="flex w-full items-center justify-center rounded-xl px-3 py-2 text-xs font-semibold text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)] md:hidden"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clear / Delete Chat Confirmation Modal */}
+      {threadConfirmAction && (
+        <div
+          onClick={() => !deletingThread && setThreadConfirmAction(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="auth-fade-up w-full max-w-xs rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-modal-bg)] p-5 text-[var(--chat-text)] shadow-2xl"
+          >
+            <h3 className="text-base font-bold text-[var(--chat-text)]">
+              {threadConfirmAction.thread.isSelf
+                ? "Clear Saved Messages?"
+                : threadConfirmAction.mode === "clear"
+                  ? `Clear chat with ${threadConfirmAction.thread.name}?`
+                  : `Delete chat with ${threadConfirmAction.thread.name}?`}
+            </h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-[var(--chat-text-muted)]">
+              {threadConfirmAction.thread.isSelf
+                ? "This clears all messages in Saved Messages for you."
+                : threadConfirmAction.mode === "clear"
+                  ? "This clears all messages in this chat for you, while keeping the chat in your list."
+                  : "This clears the messages and removes this chat from your chat list."}
+            </p>
+
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={deletingThread}
+                onClick={() => void handleConfirmThreadAction()}
+                className="w-full rounded-full bg-[#D93848] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#B82837] disabled:opacity-50"
+              >
+                {deletingThread
+                  ? threadConfirmAction.mode === "clear" ||
+                    threadConfirmAction.thread.isSelf
+                    ? "Clearing..."
+                    : "Deleting..."
+                  : threadConfirmAction.thread.isSelf
+                    ? "Clear messages"
+                    : threadConfirmAction.mode === "clear"
+                      ? "Clear chat"
+                      : "Delete chat"}
+              </button>
+              <button
+                type="button"
+                disabled={deletingThread}
+                onClick={() => setThreadConfirmAction(null)}
+                className="w-full rounded-full px-4 py-2 text-xs font-semibold text-[var(--chat-text-muted)] transition hover:bg-[var(--chat-surface-hover)]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete Message / Media Confirmation Modal */}
       {deleteTargetMsg && (

@@ -1,7 +1,15 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Prisma, PrismaClient } from "@/generated/prisma/client";
 
-const SCHEMA_SIGNATURE = Object.keys(Prisma.MessageScalarFieldEnum).join(",");
+const SCHEMA_SIGNATURE = [
+  ...Object.keys(Prisma.UserScalarFieldEnum),
+  ...Object.keys(Prisma.OtpCodeScalarFieldEnum),
+  ...Object.keys(Prisma.ConversationScalarFieldEnum),
+  ...Object.keys(Prisma.MessageScalarFieldEnum),
+  ...Object.keys(Prisma.PushDeviceScalarFieldEnum),
+  ...Object.keys(Prisma.PendingCallScalarFieldEnum),
+  ...Object.keys(Prisma.StatusUpdateScalarFieldEnum),
+].join(",");
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;

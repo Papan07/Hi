@@ -150,7 +150,10 @@ export async function POST(
       }),
       prisma.conversation.update({
         where: { id: conversationId },
-        data: { updatedAt: new Date() },
+        data: {
+          updatedAt: new Date(),
+          hiddenForUserIds: { set: [] },
+        },
       }),
     ]);
 
