@@ -18,10 +18,11 @@ public class CallActionReceiver extends BroadcastReceiver {
             return;
         }
 
+        String callerId = intent.getStringExtra(CallNotificationHelper.EXTRA_CALLER_ID);
+        CallNotificationHelper.markCallHandled(callerId);
         CallNotificationHelper.cancelCallNotification(context);
         context.stopService(new Intent(context, CallForegroundService.class));
 
-        String callerId = intent.getStringExtra(CallNotificationHelper.EXTRA_CALLER_ID);
         if (callerId == null || callerId.trim().isEmpty()) {
             return;
         }

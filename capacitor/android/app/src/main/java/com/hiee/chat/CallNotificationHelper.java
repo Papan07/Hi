@@ -28,8 +28,30 @@ final class CallNotificationHelper {
     static final String EXTRA_CONVERSATION_ID = "conversationId";
     static final String EXTRA_CALL_TYPE = "callType";
     static final String APP_BASE_URL = "https://hi-delta-blond.vercel.app";
+    static volatile boolean isAppForeground = false;
+    private static volatile String lastHandledCallerId = null;
+    private static volatile long lastHandledAtMs = 0L;
 
     private CallNotificationHelper() {}
+
+    static void markCallHandled(String callerId) {
+        lastHandledCallerId = (callerId != null && !callerId.trim().isEmpty()) ? callerId.trim() : "";
+        lastHandledAtMs = System.currentTimeMillis();
+    }
+
+    static boolean shouldSuppressCallNotification(String callerId) {
+        if (isAppForeground) {
+            return true;
+        }
+        long elapsed = System.currentTimeMillis() - lastHandledAtMs;
+        if (elapsed >= 0 && elapsed < 10_000L) {
+            String safeCaller = callerId != null ? callerId.trim() : "";
+            if (safeCaller.isEmpty() || safeCaller.equals(lastHandledCallerId) || "".equals(lastHandledCallerId)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     static void ensureChannels(Context ctx) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
@@ -98,6 +120,7 @@ final class CallNotificationHelper {
         String conversationId,
         String callerId
     ) {
+        if (shouldSuppressCallNotification(callerId)) return;
         if (!hasNotificationPermission(ctx)) return;
         ensureChannels(ctx);
 

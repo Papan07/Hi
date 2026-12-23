@@ -6,6 +6,11 @@ declare global {
   interface Window {
     __hieeHandleBack?: () => boolean;
     HieeNativeBar?: unknown;
+    HieeNativeCall?: {
+      startCallService?: (peerName: string, callType: string) => void;
+      stopCallService?: () => void;
+      clearPendingCallAction?: () => void;
+    };
     __hieePendingCallAction?: {
       action: string;
       callerId?: string;
@@ -1413,10 +1418,21 @@ export function ChatWorkspace({
   });
 
   const handleWebRtcSignal = webrtc.handleSignalEvent;
+  const acceptIncomingCall = webrtc.acceptCall;
   const webrtcSignalRef = useRef(handleWebRtcSignal);
+  const webrtcStatusRef = useRef(webrtc.status);
+  const webrtcPeerRef = useRef(webrtc.peer);
+  const acceptIncomingCallRef = useRef(acceptIncomingCall);
   useEffect(() => {
     webrtcSignalRef.current = handleWebRtcSignal;
   }, [handleWebRtcSignal]);
+  useEffect(() => {
+    webrtcStatusRef.current = webrtc.status;
+    webrtcPeerRef.current = webrtc.peer;
+  }, [webrtc.status, webrtc.peer]);
+  useEffect(() => {
+    acceptIncomingCallRef.current = acceptIncomingCall;
+  }, [acceptIncomingCall]);
 
   const pendingAutoAcceptRef = useRef<{
     callerId?: string;
@@ -1501,13 +1517,28 @@ export function ChatWorkspace({
     }) => {
       const actionData = detail ?? window.__hieePendingCallAction;
       if (actionData?.action === "accept") {
+        window.__hieePendingCallAction = undefined;
+        window.HieeNativeCall?.clearPendingCallAction?.();
+        cancelIncomingCallNotification();
+
+        if (
+          webrtcStatusRef.current === "incoming" &&
+          webrtcPeerRef.current &&
+          (!actionData.callerId || actionData.callerId === webrtcPeerRef.current.id)
+        ) {
+          pendingAutoAcceptRef.current = null;
+          void acceptIncomingCallRef.current();
+          return true;
+        }
+
         pendingAutoAcceptRef.current = {
           callerId: actionData.callerId || undefined,
           conversationId: actionData.conversationId || undefined,
         };
-        window.__hieePendingCallAction = undefined;
         void checkPendingCall();
+        return true;
       }
+      return false;
     };
 
     const params = new URLSearchParams(window.location.search);
@@ -1572,7 +1603,9 @@ export function ChatWorkspace({
       if (document.visibilityState === "visible") {
         acknowledgeDelivered();
         void loadStatuses();
-        void checkPendingCall();
+        if (!consumePendingCallAction()) {
+          void checkPendingCall();
+        }
       }
     };
     window.addEventListener("online", handleOnline);
@@ -1586,8 +1619,6 @@ export function ChatWorkspace({
       cleanupPush?.();
     };
   }, [acknowledgeDelivered, checkPendingCall, loadStatuses]);
-
-  const acceptIncomingCall = webrtc.acceptCall;
 
   // Play outgoing caller tune or incoming call ringtone + phone notification
   useEffect(() => {
@@ -1603,6 +1634,7 @@ export function ChatWorkspace({
         (!pendingAccept.callerId || pendingAccept.callerId === webrtc.peer.id)
       ) {
         pendingAutoAcceptRef.current = null;
+        cancelIncomingCallNotification();
         void acceptIncomingCall();
         return;
       }

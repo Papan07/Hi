@@ -142,7 +142,9 @@ export async function DELETE(request: Request) {
         ? "decline"
         : body?.action === "cancel"
           ? "cancel"
-          : null;
+          : body?.action === "accept"
+            ? "accept"
+            : null;
 
     if (peerId) {
       await prisma.pendingCall.deleteMany({
@@ -169,6 +171,16 @@ export async function DELETE(request: Request) {
             body: "",
             conversationId: "",
             callerId: session.sub,
+          });
+        });
+      } else if (action === "accept") {
+        after(async () => {
+          await sendPushToUser(session.sub, {
+            kind: "call_cancel",
+            title: "",
+            body: "",
+            conversationId: "",
+            callerId: peerId,
           });
         });
       }

@@ -266,9 +266,15 @@ public class MainActivity extends BridgeActivity {
     private void handleCallActionIntent(Intent intent) {
         if (intent == null) return;
         String callAction = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_ACTION);
+        if ("show".equals(callAction)) {
+            CallNotificationHelper.cancelCallNotification(this);
+            return;
+        }
         if (!"accept".equals(callAction)) {
             return;
         }
+        String callerId = intent.getStringExtra(CallNotificationHelper.EXTRA_CALLER_ID);
+        CallNotificationHelper.markCallHandled(callerId);
         CallNotificationHelper.cancelCallNotification(this);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true);
@@ -277,7 +283,6 @@ public class MainActivity extends BridgeActivity {
         try {
             JSONObject obj = new JSONObject();
             obj.put("action", "accept");
-            String callerId = intent.getStringExtra(CallNotificationHelper.EXTRA_CALLER_ID);
             String convId = intent.getStringExtra(CallNotificationHelper.EXTRA_CONVERSATION_ID);
             String callType = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_TYPE);
             obj.put("callerId", callerId != null ? callerId : "");
@@ -304,7 +309,16 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        CallNotificationHelper.isAppForeground = true;
+        CallNotificationHelper.cancelCallNotification(this);
+        dispatchPendingCallActionToWebView();
+    }
+
+    @Override
     public void onPause() {
+        CallNotificationHelper.isAppForeground = false;
         super.onPause();
         CookieManager.getInstance().flush();
         if (isOngoingCall && this.bridge != null && this.bridge.getWebView() != null) {
@@ -706,9 +720,15 @@ public class MainActivity extends BridgeActivity {
 
     private class NativeCallBridge {
         @JavascriptInterface
+        public void clearPendingCallAction() {
+            pendingCallActionJson = null;
+        }
+
+        @JavascriptInterface
         public void startCallService(String peerName, String callType) {
             isOngoingCall = true;
             runOnUiThread(() -> {
+                CallNotificationHelper.cancelCallNotification(MainActivity.this);
                 if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED) {
                     return;

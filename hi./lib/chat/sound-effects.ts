@@ -360,6 +360,12 @@ export function notifyIncomingCall(params: {
   const callLabel =
     params.callType === "video" ? "Incoming video call" : "Incoming voice call";
 
+  // Never show a duplicate system/native notification when the app is already open in the foreground
+  if (document.visibilityState === "visible") {
+    cancelIncomingCallNotification();
+    return;
+  }
+
   if (window.HieeNativeNotify?.showCallNotification) {
     try {
       window.HieeNativeNotify.showCallNotification(
@@ -374,7 +380,6 @@ export function notifyIncomingCall(params: {
   }
 
   if (
-    document.visibilityState !== "visible" &&
     "Notification" in window &&
     Notification.permission === "granted"
   ) {

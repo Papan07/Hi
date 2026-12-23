@@ -85,7 +85,10 @@ export function useWebRtcCall({
   const localStreamRef = useRef<MediaStream | null>(null);
   const incomingOfferRef = useRef<IncomingOfferPayload | null>(null);
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
+  const localCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const peerRef = useRef<CallPeerInfo | null>(null);
+  const statusRef = useRef<CallStatus>("idle");
+  const acceptingRef = useRef(false);
   const outgoingOfferSentWhileOnlineRef = useRef(false);
   const peerRingingRef = useRef(false);
   const disconnectGraceTimerRef = useRef<number | null>(null);
@@ -93,6 +96,10 @@ export function useWebRtcCall({
   useEffect(() => {
     peerRingingRef.current = peerRinging;
   }, [peerRinging]);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
 
   const cleanupMediaAndPc = useCallback(() => {
     if (disconnectGraceTimerRef.current !== null) {
@@ -116,7 +123,9 @@ export function useWebRtcCall({
 
     incomingOfferRef.current = null;
     pendingCandidatesRef.current = [];
+    localCandidatesRef.current = [];
     peerRef.current = null;
+    acceptingRef.current = false;
     outgoingOfferSentWhileOnlineRef.current = false;
 
     setLocalStream(null);
@@ -213,9 +222,11 @@ export function useWebRtcCall({
 
       pc.onicecandidate = (event) => {
         if (!event.candidate) return;
+        const candidateJson = event.candidate.toJSON();
+        localCandidatesRef.current.push(candidateJson);
         void sendSignal(targetUserId, "webrtc:ice-candidate", {
           fromUserId: currentUser.id,
-          candidate: event.candidate.toJSON(),
+          candidate: candidateJson,
         });
       };
 
@@ -270,10 +281,12 @@ export function useWebRtcCall({
           incomingOfferRef.current.fromUserId === offerPayload.fromUserId &&
           incomingOfferRef.current.conversationId === offerPayload.conversationId
         ) {
-          void sendSignal(offerPayload.fromUserId, "webrtc:ringing", {
-            fromUserId: currentUser.id,
-            conversationId: offerPayload.conversationId,
-          });
+          if (statusRef.current === "incoming" && !acceptingRef.current) {
+            void sendSignal(offerPayload.fromUserId, "webrtc:ringing", {
+              fromUserId: currentUser.id,
+              conversationId: offerPayload.conversationId,
+            });
+          }
           return;
         }
 
@@ -310,7 +323,7 @@ export function useWebRtcCall({
         if (peerRef.current && payload.fromUserId === peerRef.current.id) {
           setPeerRinging(true);
           const pc = pcRef.current;
-          if (pc?.localDescription) {
+          if (statusRef.current === "outgoing" && pc?.localDescription) {
             void sendSignal(peerRef.current.id, "webrtc:offer", {
               fromUserId: currentUser.id,
               conversationId: peerRef.current.conversationId,
@@ -326,6 +339,12 @@ export function useWebRtcCall({
                 avatarUrl: currentUser.avatarUrl ?? null,
               },
             });
+            for (const candidate of localCandidatesRef.current) {
+              void sendSignal(peerRef.current.id, "webrtc:ice-candidate", {
+                fromUserId: currentUser.id,
+                candidate,
+              });
+            }
           }
         }
         return;
@@ -334,9 +353,17 @@ export function useWebRtcCall({
       if (eventName === "webrtc:answer") {
         const pc = pcRef.current;
         const answer = payload.answer as RTCSessionDescriptionInit | undefined;
-        if (!pc || !answer) return;
+        if (!pc || !answer || pc.signalingState === "stable") return;
         await pc.setRemoteDescription(new RTCSessionDescription(answer));
         await flushCandidates(pc);
+        if (peerRef.current) {
+          for (const candidate of localCandidatesRef.current) {
+            void sendSignal(peerRef.current.id, "webrtc:ice-candidate", {
+              fromUserId: currentUser.id,
+              candidate,
+            });
+          }
+        }
         setStatus("connected");
         return;
       }
@@ -401,6 +428,7 @@ export function useWebRtcCall({
       }
 
       try {
+        localCandidatesRef.current = [];
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: true,
           video: type === "video",
@@ -470,9 +498,11 @@ export function useWebRtcCall({
 
   const acceptCall = useCallback(async () => {
     const incoming = incomingOfferRef.current;
-    if (!incoming) return;
+    if (!incoming || acceptingRef.current) return;
+    acceptingRef.current = true;
 
     try {
+      localCandidatesRef.current = [];
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: true,
         video: incoming.callType === "video",
@@ -503,7 +533,7 @@ export function useWebRtcCall({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           peerId: incoming.fromUserId,
-          action: "decline",
+          action: "accept",
         }),
       }).catch(() => {});
 
