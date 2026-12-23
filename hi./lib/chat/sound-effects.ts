@@ -1,3 +1,8 @@
+import type {
+  NotificationSoundOption,
+  RingtoneOption,
+} from "./notifications";
+
 interface NativeNotifyBridge {
   showCallNotification?: (
     callerName: string,
@@ -67,9 +72,12 @@ function playTone(
 }
 
 /**
- * Crisp two-note chime for incoming chat messages.
+ * Crisp notification sound for incoming chat messages.
  */
-export function playMessageNotificationSound(): void {
+export function playMessageNotificationSound(
+  sound: NotificationSoundOption = "Chime"
+): void {
+  if (sound === "Silent") return;
   const ctx = getAudioContext();
   if (!ctx) return;
   if (ctx.state === "suspended") {
@@ -77,6 +85,43 @@ export function playMessageNotificationSound(): void {
   }
 
   try {
+    if (sound === "Pop") {
+      playTone(ctx, {
+        freq: 420,
+        startOffset: 0,
+        duration: 0.065,
+        volume: 0.1,
+        type: "sine",
+      });
+      playTone(ctx, {
+        freq: 760,
+        startOffset: 0.045,
+        duration: 0.09,
+        volume: 0.11,
+        type: "triangle",
+      });
+      return;
+    }
+
+    if (sound === "Soft Bell") {
+      playTone(ctx, {
+        freq: 1046.5, // C6
+        startOffset: 0,
+        duration: 0.34,
+        volume: 0.085,
+        type: "sine",
+      });
+      playTone(ctx, {
+        freq: 1318.51, // E6
+        startOffset: 0.04,
+        duration: 0.38,
+        volume: 0.065,
+        type: "sine",
+      });
+      return;
+    }
+
+    // Default: "Chime"
     playTone(ctx, {
       freq: 587.33, // D5
       startOffset: 0,
@@ -131,10 +176,68 @@ export function startCallerTune(): () => void {
   };
 }
 
+function playRingtoneCycle(ctx: AudioContext, ringtone: RingtoneOption): void {
+  try {
+    if (ringtone === "Horizon") {
+      // Calm marimba-style fifths pulse
+      playTone(ctx, { freq: 698.46, startOffset: 0, duration: 0.18, volume: 0.09, type: "sine" });
+      playTone(ctx, { freq: 1046.5, startOffset: 0.16, duration: 0.22, volume: 0.09, type: "sine" });
+      playTone(ctx, { freq: 880.0, startOffset: 0.36, duration: 0.28, volume: 0.09, type: "triangle" });
+      playTone(ctx, { freq: 698.46, startOffset: 0.72, duration: 0.18, volume: 0.08, type: "sine" });
+      playTone(ctx, { freq: 1046.5, startOffset: 0.88, duration: 0.28, volume: 0.09, type: "sine" });
+      return;
+    }
+
+    if (ringtone === "Classic") {
+      // Dual-tone classic telephone cadence
+      for (const offset of [0, 0.22, 0.62, 0.84]) {
+        playTone(ctx, { freq: 440, startOffset: offset, duration: 0.16, volume: 0.075, type: "sine" });
+        playTone(ctx, { freq: 480, startOffset: offset, duration: 0.16, volume: 0.075, type: "sine" });
+      }
+      return;
+    }
+
+    if (ringtone === "Echo") {
+      // Cascading bell arpeggio with softer echo repeat
+      playTone(ctx, { freq: 659.25, startOffset: 0, duration: 0.15, volume: 0.09, type: "sine" });
+      playTone(ctx, { freq: 830.61, startOffset: 0.12, duration: 0.15, volume: 0.09, type: "sine" });
+      playTone(ctx, { freq: 987.77, startOffset: 0.24, duration: 0.18, volume: 0.09, type: "sine" });
+      playTone(ctx, { freq: 1318.51, startOffset: 0.38, duration: 0.32, volume: 0.1, type: "sine" });
+      playTone(ctx, { freq: 987.77, startOffset: 0.76, duration: 0.22, volume: 0.055, type: "triangle" });
+      playTone(ctx, { freq: 1318.51, startOffset: 0.92, duration: 0.32, volume: 0.06, type: "sine" });
+      return;
+    }
+
+    // Default: "Sunrise" (G5-B5-D6, G5-B5-D6)
+    playTone(ctx, { freq: 783.99, startOffset: 0, duration: 0.14, volume: 0.11, type: "triangle" });
+    playTone(ctx, { freq: 987.77, startOffset: 0.12, duration: 0.14, volume: 0.11, type: "triangle" });
+    playTone(ctx, { freq: 1174.66, startOffset: 0.24, duration: 0.26, volume: 0.12, type: "sine" });
+
+    playTone(ctx, { freq: 783.99, startOffset: 0.62, duration: 0.14, volume: 0.11, type: "triangle" });
+    playTone(ctx, { freq: 987.77, startOffset: 0.74, duration: 0.14, volume: 0.11, type: "triangle" });
+    playTone(ctx, { freq: 1174.66, startOffset: 0.86, duration: 0.3, volume: 0.12, type: "sine" });
+  } catch {
+    // Ignore audio errors.
+  }
+}
+
+/**
+ * Plays one short cycle of the selected ringtone for previewing in Settings.
+ */
+export function previewRingtone(ringtone: RingtoneOption = "Sunrise"): void {
+  unlockAudioContext();
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === "suspended") {
+    void ctx.resume().catch(() => {});
+  }
+  playRingtoneCycle(ctx, ringtone);
+}
+
 /**
  * Repeating incoming call ringtone + gentle vibration loop until answered or declined.
  */
-export function startCallRingtone(): () => void {
+export function startCallRingtone(ringtone: RingtoneOption = "Sunrise"): () => void {
   unlockAudioContext();
   let stopped = false;
 
@@ -145,18 +248,7 @@ export function startCallRingtone(): () => void {
       if (ctx.state === "suspended") {
         void ctx.resume().catch(() => {});
       }
-      try {
-        // Two-burst phone ringtone chime (G5-B5-D6, G5-B5-D6)
-        playTone(ctx, { freq: 783.99, startOffset: 0, duration: 0.14, volume: 0.11, type: "triangle" });
-        playTone(ctx, { freq: 987.77, startOffset: 0.12, duration: 0.14, volume: 0.11, type: "triangle" });
-        playTone(ctx, { freq: 1174.66, startOffset: 0.24, duration: 0.26, volume: 0.12, type: "sine" });
-
-        playTone(ctx, { freq: 783.99, startOffset: 0.62, duration: 0.14, volume: 0.11, type: "triangle" });
-        playTone(ctx, { freq: 987.77, startOffset: 0.74, duration: 0.14, volume: 0.11, type: "triangle" });
-        playTone(ctx, { freq: 1174.66, startOffset: 0.86, duration: 0.3, volume: 0.12, type: "sine" });
-      } catch {
-        // Ignore audio errors.
-      }
+      playRingtoneCycle(ctx, ringtone);
     }
 
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
@@ -184,6 +276,28 @@ export function startCallRingtone(): () => void {
   };
 }
 
+export function getBrowserNotificationPermission():
+  | NotificationPermission
+  | "unsupported" {
+  if (typeof window === "undefined" || !("Notification" in window)) {
+    return "unsupported";
+  }
+  return Notification.permission;
+}
+
+export async function requestNotificationPermissionExplicit(): Promise<
+  NotificationPermission | "unsupported"
+> {
+  if (typeof window === "undefined" || !("Notification" in window)) {
+    return "unsupported";
+  }
+  try {
+    return await Notification.requestPermission();
+  } catch {
+    return Notification.permission;
+  }
+}
+
 export function requestNotificationPermissionOnce(): void {
   if (typeof window === "undefined" || notificationPrompted) return;
   if (!("Notification" in window)) return;
@@ -197,12 +311,14 @@ export function notifyIncomingMessage(params: {
   title: string;
   body: string;
   conversationId: string;
+  showPreview?: boolean;
 }): void {
   if (typeof window === "undefined") return;
+  const displayBody = params.showPreview === false ? "New message" : params.body;
 
   if (window.HieeNativeNotify?.showMessageNotification) {
     try {
-      window.HieeNativeNotify.showMessageNotification(params.title, params.body);
+      window.HieeNativeNotify.showMessageNotification(params.title, displayBody);
       return;
     } catch {
       // Fall back to Web Notifications below.
@@ -220,7 +336,7 @@ export function notifyIncomingMessage(params: {
   if ("Notification" in window && Notification.permission === "granted") {
     try {
       const notif = new Notification(params.title, {
-        body: params.body,
+        body: displayBody,
         tag: `hiee-msg-${params.conversationId}`,
         icon: "/logo.png",
       });

@@ -38,6 +38,29 @@ import { ChatTopMenu } from "@/components/chat/chat-top-menu";
 import { AvatarContent } from "@/components/chat/user-avatar";
 import { HieeAiIcon } from "@/components/chat/hiee-ai-chat";
 import { KeepFocusButton } from "@/components/chat/keep-focus-button";
+import type { PostedStatusItem } from "@/components/chat/add-status-views";
+import {
+  DEFAULT_PRIVACY_SETTINGS,
+  type PrivacySettingsData,
+} from "@/lib/chat/privacy";
+import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  isWithinQuietHours,
+  type NotificationSettingsData,
+} from "@/lib/chat/notifications";
+import {
+  DEFAULT_CHAT_SETTINGS,
+  getChatStrings,
+  shouldAutoDownloadMedia,
+  type ChatSettingsData,
+} from "@/lib/chat/chat-settings";
+import {
+  DEFAULT_APPEARANCE_SETTINGS,
+  countShortEmojiOnly,
+  extractFirstMessageLink,
+  splitTextWithUrls,
+  type AppearanceSettingsData,
+} from "@/lib/chat/appearance";
 import {
   DocumentAttachmentCard,
   type DocumentOpenPayload,
@@ -197,7 +220,14 @@ function getCurrentTimestampMs(): number {
   return Date.now();
 }
 
-type ChatTab = "all" | "favorites" | "unread" | "people";
+function formatAttachmentBytes(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+type ChatTab = "all" | "favorites" | "unread" | "people" | "archived";
 type NavSection =
   | "chats"
   | "people"
@@ -244,7 +274,10 @@ export function ChatWorkspace({
   const [mobileStatusAddStep, setMobileStatusAddStep] = useState<
     "gallery" | "text" | "camera" | null
   >(null);
-  const [statusRefreshSignal, setStatusRefreshSignal] = useState(0);
+  const [myStatuses, setMyStatuses] = useState<PostedStatusItem[]>([]);
+  const [peerStatuses, setPeerStatuses] = useState<
+    Record<string, PostedStatusItem[]>
+  >({});
   const [mobileSaveContactOpen, setMobileSaveContactOpen] = useState(false);
   const [profilePhotoOpen, setProfilePhotoOpen] = useState(false);
   const [hieeAiOpen, setHieeAiOpen] = useState(false);
@@ -287,6 +320,12 @@ export function ChatWorkspace({
   const [blockedThreadIds, setBlockedThreadIds] = useState<Set<string>>(
     () => new Set()
   );
+  const [archivedThreadIds, setArchivedThreadIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [downloadedMediaIds, setDownloadedMediaIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const [themeByThread, setThemeByThread] = useState<Record<string, string>>(
     {}
   );
@@ -320,10 +359,25 @@ export function ChatWorkspace({
 
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [readReceiptsEnabled, setReadReceiptsEnabled] = useState(true);
-  const [showOnlineStatus, setShowOnlineStatus] = useState(false);
+  const [showOnlineStatus, setShowOnlineStatus] = useState(true);
   const [enterKeySends, setEnterKeySends] = useState(true);
   const [chatTextSize, setChatTextSize] = useState<ChatTextSize>("Small");
   const [bubbleStyle, setBubbleStyle] = useState<ChatBubbleStyle>("Rounded");
+  const [privacySettings, setPrivacySettings] = useState<PrivacySettingsData>(
+    DEFAULT_PRIVACY_SETTINGS
+  );
+  const [notificationSettings, setNotificationSettings] =
+    useState<NotificationSettingsData>(DEFAULT_NOTIFICATION_SETTINGS);
+  const [chatSettings, setChatSettings] = useState<ChatSettingsData>(
+    DEFAULT_CHAT_SETTINGS
+  );
+  const [appearanceSettings, setAppearanceSettings] =
+    useState<AppearanceSettingsData>(DEFAULT_APPEARANCE_SETTINGS);
+  const [appLockPin, setAppLockPin] = useState<string | null>(null);
+  const [isAppLocked, setIsAppLocked] = useState(false);
+  const [appLockInput, setAppLockInput] = useState("");
+  const [appLockError, setAppLockError] = useState<string | null>(null);
+  const prefsLoadedRef = useRef(false);
   const [appThemeId, setAppThemeId] = useState<string>(DEFAULT_APP_THEME_ID);
   const [appAccentColor, setAppAccentColor] = useState<string | null>(null);
   const [activeModal, setActiveModal] = useState<
@@ -447,9 +501,17 @@ export function ChatWorkspace({
   const prevMobileShowChatRef = useRef<boolean>(false);
   const isNearBottomRef = useRef<boolean>(true);
   const supabaseRef = useRef<SupabaseClient | null>(null);
+  const presenceChannelRef = useRef<ReturnType<
+    SupabaseClient["channel"]
+  > | null>(null);
+  const readReceiptsEnabledRef = useRef(readReceiptsEnabled);
+  const showOnlineStatusRef = useRef(showOnlineStatus);
   const onlineUserIdsRef = useRef<Set<string>>(new Set([initialUser.id]));
   const selectedIdRef = useRef<string | null>(selectedId);
   const soundEnabledRef = useRef(soundEnabled);
+  const notificationSettingsRef = useRef(notificationSettings);
+  const chatSettingsRef = useRef(chatSettings);
+  const archivedThreadIdsRef = useRef(archivedThreadIds);
   const mutedThreadIdsRef = useRef(mutedThreadIds);
   const notifiedMsgIdsRef = useRef<Set<string>>(new Set());
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -684,6 +746,501 @@ export function ChatWorkspace({
   }, [soundEnabled]);
 
   useEffect(() => {
+    notificationSettingsRef.current = notificationSettings;
+  }, [notificationSettings]);
+
+  useEffect(() => {
+    chatSettingsRef.current = chatSettings;
+  }, [chatSettings]);
+
+  useEffect(() => {
+    archivedThreadIdsRef.current = archivedThreadIds;
+  }, [archivedThreadIds]);
+
+  useEffect(() => {
+    readReceiptsEnabledRef.current = readReceiptsEnabled;
+  }, [readReceiptsEnabled]);
+
+  useEffect(() => {
+    showOnlineStatusRef.current = showOnlineStatus;
+    const ch = presenceChannelRef.current;
+    if (!ch) return;
+    if (showOnlineStatus) {
+      void ch.track({
+        userId: user.id,
+        onlineAt: new Date().toISOString(),
+      });
+    } else {
+      void ch.untrack();
+    }
+  }, [showOnlineStatus, user.id]);
+
+  useEffect(() => {
+    void Promise.resolve().then(() => {
+      try {
+        const raw = window.localStorage.getItem("hi_chat_prefs_v1");
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<{
+            soundEnabled: boolean;
+            readReceiptsEnabled: boolean;
+            showOnlineStatus: boolean;
+            enterKeySends: boolean;
+            chatTextSize: ChatTextSize;
+            bubbleStyle: ChatBubbleStyle;
+            mutedThreadIds: string[];
+            blockedThreadIds: string[];
+            archivedThreadIds: string[];
+            downloadedMediaIds: string[];
+            notificationSettings: NotificationSettingsData;
+            chatSettings: ChatSettingsData;
+            appearanceSettings: AppearanceSettingsData;
+          }>;
+          if (typeof parsed.soundEnabled === "boolean") {
+            setSoundEnabled(parsed.soundEnabled);
+          }
+          if (parsed.notificationSettings) {
+            setNotificationSettings((prev) => ({
+              ...prev,
+              ...parsed.notificationSettings,
+            }));
+          }
+          if (parsed.chatSettings) {
+            setChatSettings((prev) => ({
+              ...prev,
+              ...parsed.chatSettings,
+            }));
+          }
+          if (parsed.appearanceSettings) {
+            setAppearanceSettings((prev) => ({
+              ...prev,
+              ...parsed.appearanceSettings,
+            }));
+          }
+          if (typeof parsed.readReceiptsEnabled === "boolean") {
+            setReadReceiptsEnabled(parsed.readReceiptsEnabled);
+          }
+          if (typeof parsed.showOnlineStatus === "boolean") {
+            setShowOnlineStatus(parsed.showOnlineStatus);
+          }
+          if (typeof parsed.enterKeySends === "boolean") {
+            setEnterKeySends(parsed.enterKeySends);
+          }
+          if (
+            parsed.chatTextSize === "Small" ||
+            parsed.chatTextSize === "Medium" ||
+            parsed.chatTextSize === "Large"
+          ) {
+            setChatTextSize(parsed.chatTextSize);
+          }
+          if (
+            parsed.bubbleStyle === "Rounded" ||
+            parsed.bubbleStyle === "Compact" ||
+            parsed.bubbleStyle === "Pill"
+          ) {
+            setBubbleStyle(parsed.bubbleStyle);
+          }
+          if (Array.isArray(parsed.mutedThreadIds)) {
+            setMutedThreadIds(
+              new Set(
+                parsed.mutedThreadIds.filter(
+                  (id): id is string => typeof id === "string"
+                )
+              )
+            );
+          }
+          if (Array.isArray(parsed.blockedThreadIds)) {
+            setBlockedThreadIds(
+              new Set(
+                parsed.blockedThreadIds.filter(
+                  (id): id is string => typeof id === "string"
+                )
+              )
+            );
+          }
+          if (Array.isArray(parsed.archivedThreadIds)) {
+            setArchivedThreadIds(
+              new Set(
+                parsed.archivedThreadIds.filter(
+                  (id): id is string => typeof id === "string"
+                )
+              )
+            );
+          }
+          if (Array.isArray(parsed.downloadedMediaIds)) {
+            setDownloadedMediaIds(
+              new Set(
+                parsed.downloadedMediaIds.filter(
+                  (id): id is string => typeof id === "string"
+                )
+              )
+            );
+          }
+        }
+        const rawLock = window.localStorage.getItem("hi_app_lock_v1");
+        if (rawLock) {
+          const parsedLock = JSON.parse(rawLock) as {
+            enabled?: boolean;
+            pin?: string;
+          };
+          if (
+            parsedLock?.enabled &&
+            typeof parsedLock.pin === "string" &&
+            /^\d{4,6}$/.test(parsedLock.pin)
+          ) {
+            setAppLockPin(parsedLock.pin);
+            setIsAppLocked(true);
+          }
+        }
+      } catch {
+        // Ignore storage read errors.
+      } finally {
+        prefsLoadedRef.current = true;
+      }
+
+      void fetch("/api/auth/privacy", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { privacy?: PrivacySettingsData } | null) => {
+          if (!data?.privacy) return;
+          setPrivacySettings(data.privacy);
+          if (data.privacy.lastSeenVis === "Nobody") {
+            setShowOnlineStatus(false);
+          }
+        })
+        .catch(() => {});
+
+      void fetch("/api/auth/notifications", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { notifications?: NotificationSettingsData } | null) => {
+          if (!data?.notifications) return;
+          setNotificationSettings(data.notifications);
+          setSoundEnabled(data.notifications.messageNotifications);
+        })
+        .catch(() => {});
+
+      void fetch("/api/auth/chats", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { chatSettings?: ChatSettingsData } | null) => {
+          if (!data?.chatSettings) return;
+          setChatSettings(data.chatSettings);
+          setEnterKeySends(data.chatSettings.enterKeySends);
+        })
+        .catch(() => {});
+
+      void fetch("/api/auth/appearance", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { appearance?: AppearanceSettingsData } | null) => {
+          if (!data?.appearance) return;
+          setAppearanceSettings(data.appearance);
+          setChatTextSize(data.appearance.textSize);
+          setBubbleStyle(data.appearance.bubbleStyle);
+        })
+        .catch(() => {});
+    });
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.classList.toggle(
+      "hiee-reduce-motion",
+      appearanceSettings.reduceMotion
+    );
+    return () => {
+      document.documentElement.classList.remove("hiee-reduce-motion");
+    };
+  }, [appearanceSettings.reduceMotion]);
+
+  useEffect(() => {
+    if (!prefsLoadedRef.current) return;
+    try {
+      window.localStorage.setItem(
+        "hi_chat_prefs_v1",
+        JSON.stringify({
+          soundEnabled,
+          readReceiptsEnabled,
+          showOnlineStatus,
+          enterKeySends,
+          chatTextSize,
+          bubbleStyle,
+          mutedThreadIds: Array.from(mutedThreadIds),
+          blockedThreadIds: Array.from(blockedThreadIds),
+          archivedThreadIds: Array.from(archivedThreadIds),
+          downloadedMediaIds: Array.from(downloadedMediaIds),
+          notificationSettings,
+          chatSettings,
+          appearanceSettings,
+        })
+      );
+    } catch {
+      // Ignore storage write errors.
+    }
+  }, [
+    soundEnabled,
+    readReceiptsEnabled,
+    showOnlineStatus,
+    enterKeySends,
+    chatTextSize,
+    bubbleStyle,
+    mutedThreadIds,
+    blockedThreadIds,
+    archivedThreadIds,
+    downloadedMediaIds,
+    notificationSettings,
+    chatSettings,
+    appearanceSettings,
+  ]);
+
+  const handleUpdatePrivacy = useCallback(
+    async (
+      patch: Partial<PrivacySettingsData> & {
+        twoStepAction?: "enable" | "disable";
+        twoStepPin?: string;
+      }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch("/api/auth/privacy", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          privacy?: PrivacySettingsData;
+          error?: string;
+        };
+        if (!res.ok || !data.privacy) {
+          return {
+            ok: false,
+            error: data.error || "Could not update privacy settings.",
+          };
+        }
+        setPrivacySettings(data.privacy);
+        if (patch.lastSeenVis !== undefined) {
+          setShowOnlineStatus(data.privacy.lastSeenVis !== "Nobody");
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: "Could not update privacy settings." };
+      }
+    },
+    []
+  );
+
+  const handleUpdateNotifications = useCallback(
+    async (
+      patch: Partial<NotificationSettingsData>
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const utcOffsetMinutes = -new Date().getTimezoneOffset();
+      const optimisticPatch = { ...patch, utcOffsetMinutes };
+      setNotificationSettings((prev) => ({ ...prev, ...optimisticPatch }));
+      if (typeof patch.messageNotifications === "boolean") {
+        setSoundEnabled(patch.messageNotifications);
+      }
+
+      try {
+        const res = await fetch("/api/auth/notifications", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(optimisticPatch),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          notifications?: NotificationSettingsData;
+          error?: string;
+        };
+        if (!res.ok || !data.notifications) {
+          return {
+            ok: false,
+            error: data.error || "Could not update notification settings.",
+          };
+        }
+        setNotificationSettings(data.notifications);
+        setSoundEnabled(data.notifications.messageNotifications);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: "Could not update notification settings." };
+      }
+    },
+    []
+  );
+
+  const handleToggleSound = useCallback(() => {
+    const next = !notificationSettingsRef.current.messageNotifications;
+    void handleUpdateNotifications({ messageNotifications: next });
+  }, [handleUpdateNotifications]);
+
+  const handleUpdateChatSettings = useCallback(
+    async (
+      patch: Partial<ChatSettingsData>
+    ): Promise<{ ok: boolean; error?: string }> => {
+      setChatSettings((prev) => ({ ...prev, ...patch }));
+      if (typeof patch.enterKeySends === "boolean") {
+        setEnterKeySends(patch.enterKeySends);
+      }
+
+      try {
+        const res = await fetch("/api/auth/chats", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          chatSettings?: ChatSettingsData;
+          error?: string;
+        };
+        if (!res.ok || !data.chatSettings) {
+          return {
+            ok: false,
+            error: data.error || "Could not update chat settings.",
+          };
+        }
+        setChatSettings(data.chatSettings);
+        setEnterKeySends(data.chatSettings.enterKeySends);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: "Could not update chat settings." };
+      }
+    },
+    []
+  );
+
+  const handleUpdateAppearanceSettings = useCallback(
+    async (
+      patch: Partial<AppearanceSettingsData>
+    ): Promise<{ ok: boolean; error?: string }> => {
+      setAppearanceSettings((prev) => ({ ...prev, ...patch }));
+      if (patch.textSize !== undefined) {
+        setChatTextSize(patch.textSize);
+      }
+      if (patch.bubbleStyle !== undefined) {
+        setBubbleStyle(patch.bubbleStyle);
+      }
+
+      try {
+        const res = await fetch("/api/auth/appearance", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          appearance?: AppearanceSettingsData;
+          error?: string;
+        };
+        if (!res.ok || !data.appearance) {
+          return {
+            ok: false,
+            error: data.error || "Could not update appearance settings.",
+          };
+        }
+        setAppearanceSettings(data.appearance);
+        setChatTextSize(data.appearance.textSize);
+        setBubbleStyle(data.appearance.bubbleStyle);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: "Could not update appearance settings." };
+      }
+    },
+    []
+  );
+
+  const handleExportChatsBackup = useCallback(async (): Promise<{
+    threadCount: number;
+    messageCount: number;
+  }> => {
+    let messageCount = 0;
+    const exportedThreads = await Promise.all(
+      threads.map(async (t) => {
+        let msgs = messagesByThread[t.id];
+        if (!msgs) {
+          try {
+            const res = await fetch(`/api/chat/threads/${t.id}/messages?skipRead=1`, {
+              cache: "no-store",
+            });
+            if (res.ok) {
+              const data = (await res.json()) as {
+                messages?: SerializedMessage[];
+              };
+              msgs = data.messages ?? [];
+            }
+          } catch {
+            msgs = [];
+          }
+        }
+        const safeMsgs = msgs ?? [];
+        messageCount += safeMsgs.length;
+        return {
+          id: t.id,
+          name: t.name,
+          handle: t.handle,
+          isArchived: archivedThreadIds.has(t.id),
+          isMuted: mutedThreadIds.has(t.id),
+          lastMessageText: t.lastMessageText,
+          lastMessageTime: t.lastMessageTime,
+          messages: safeMsgs.map((m) => ({
+            id: m.id,
+            sender: m.sender,
+            senderName: m.senderName,
+            text: m.text,
+            createdAt: m.createdAt,
+            attachmentType: m.attachmentType ?? null,
+            attachmentLabel: m.attachmentLabel ?? null,
+          })),
+        };
+      })
+    );
+
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      user: {
+        id: user.id,
+        name: user.name,
+        username: user.username,
+        email: user.email,
+      },
+      threadCount: exportedThreads.length,
+      messageCount,
+      threads: exportedThreads,
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `hiee-chats-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+
+    return { threadCount: exportedThreads.length, messageCount };
+  }, [
+    threads,
+    messagesByThread,
+    archivedThreadIds,
+    mutedThreadIds,
+    user.id,
+    user.name,
+    user.username,
+    user.email,
+  ]);
+
+  const handleSaveAppLock = useCallback((pin: string | null) => {
+    setAppLockPin(pin);
+    setIsAppLocked(false);
+    setAppLockInput("");
+    setAppLockError(null);
+    try {
+      if (pin) {
+        window.localStorage.setItem(
+          "hi_app_lock_v1",
+          JSON.stringify({ enabled: true, pin })
+        );
+      } else {
+        window.localStorage.removeItem("hi_app_lock_v1");
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+  }, []);
+
+  useEffect(() => {
     mutedThreadIdsRef.current = mutedThreadIds;
   }, [mutedThreadIds]);
 
@@ -809,7 +1366,7 @@ export function ChatWorkspace({
   }) {
     setAppThemeId(next.themeId);
     setAppAccentColor(next.accentColor);
-    setChatTextSize(next.textSize);
+    void handleUpdateAppearanceSettings({ textSize: next.textSize });
     try {
       window.localStorage.setItem(APP_THEME_STORAGE_KEY, next.themeId);
       if (next.accentColor) {
@@ -866,6 +1423,54 @@ export function ChatWorkspace({
       body: JSON.stringify(conversationId ? { conversationId } : {}),
     }).catch(() => {});
   }, []);
+
+  const loadStatuses = useCallback(async () => {
+    try {
+      const res = await fetch("/api/chat/statuses", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        myStatuses?: PostedStatusItem[];
+        peerStatuses?: Record<string, PostedStatusItem[]>;
+      };
+      if (Array.isArray(data.myStatuses)) {
+        setMyStatuses(data.myStatuses);
+      }
+      if (data.peerStatuses && typeof data.peerStatuses === "object") {
+        setPeerStatuses(data.peerStatuses);
+      }
+    } catch {
+      // Ignore transient status fetch failures.
+    }
+  }, []);
+
+  const handleMarkStatusViewed = useCallback(
+    (peerUserId: string, statusId: string) => {
+      setPeerStatuses((prev) => {
+        const list = prev[peerUserId];
+        if (!list) return prev;
+        let changed = false;
+        const nextList = list.map((s) => {
+          if (s.id === statusId && !s.viewedByMe) {
+            changed = true;
+            return { ...s, viewedByMe: true };
+          }
+          return s;
+        });
+        return changed ? { ...prev, [peerUserId]: nextList } : prev;
+      });
+
+      void fetch("/api/chat/statuses", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ statusIds: [statusId] }),
+      }).catch(() => {});
+    },
+    []
+  );
+
+  const unseenStatusCount = Object.values(peerStatuses).filter((items) =>
+    items.some((s) => !s.viewedByMe)
+  ).length;
 
   const checkPendingCall = useCallback(async () => {
     try {
@@ -947,15 +1552,18 @@ export function ChatWorkspace({
     });
 
     void checkPendingCall();
+    void Promise.resolve().then(() => loadStatuses());
     acknowledgeDelivered();
 
     const handleOnline = () => {
       acknowledgeDelivered();
+      void loadStatuses();
       void checkPendingCall();
     };
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         acknowledgeDelivered();
+        void loadStatuses();
         void checkPendingCall();
       }
     };
@@ -969,14 +1577,14 @@ export function ChatWorkspace({
       document.removeEventListener("visibilitychange", handleVisibility);
       cleanupPush?.();
     };
-  }, [acknowledgeDelivered, checkPendingCall]);
+  }, [acknowledgeDelivered, checkPendingCall, loadStatuses]);
 
   const acceptIncomingCall = webrtc.acceptCall;
 
   // Play outgoing caller tune or incoming call ringtone + phone notification
   useEffect(() => {
     if (webrtc.status === "outgoing") {
-      if (!soundEnabled) return;
+      if (!soundEnabled || isWithinQuietHours(notificationSettings)) return;
       return startCallerTune();
     }
 
@@ -991,13 +1599,21 @@ export function ChatWorkspace({
         return;
       }
 
+      const allowCallAlerts =
+        notificationSettings.callNotifications &&
+        !isWithinQuietHours(notificationSettings);
+      if (!allowCallAlerts) {
+        cancelIncomingCallNotification();
+        return;
+      }
+
       notifyIncomingCall({
         callerName: webrtc.peer.name,
         callType: webrtc.callType,
         conversationId: webrtc.peer.conversationId,
         callerId: webrtc.peer.id,
       });
-      const stopRingtone = soundEnabled ? startCallRingtone() : undefined;
+      const stopRingtone = startCallRingtone(notificationSettings.ringtone);
       return () => {
         stopRingtone?.();
         cancelIncomingCallNotification();
@@ -1011,6 +1627,7 @@ export function ChatWorkspace({
     webrtc.callType,
     acceptIncomingCall,
     soundEnabled,
+    notificationSettings,
   ]);
 
   const activeThread =
@@ -1028,6 +1645,9 @@ export function ChatWorkspace({
       thread.lastMessageText.toLowerCase().includes(q);
 
     if (!matchesSearch) return false;
+    const isArchived = archivedThreadIds.has(thread.id);
+    if (activeTab === "archived") return isArchived;
+    if (!q && isArchived) return false;
     if (activeTab === "unread") return thread.unreadCount > 0;
     if (activeTab === "favorites") return favoriteThreadIds.has(thread.id);
     if (activeTab === "people") return !thread.isSelf;
@@ -1037,9 +1657,13 @@ export function ChatWorkspace({
   const loadMessages = useCallback(async (threadId: string, silent = false) => {
     if (!silent) setLoadingThread(true);
     try {
-      const response = await fetch(`/api/chat/threads/${threadId}/messages`, {
-        cache: "no-store",
-      });
+      const qs = readReceiptsEnabledRef.current ? "" : "?skipRead=1";
+      const response = await fetch(
+        `/api/chat/threads/${threadId}/messages${qs}`,
+        {
+          cache: "no-store",
+        }
+      );
       if (!response.ok) return;
       const data = (await response.json()) as {
         messages: SerializedMessage[];
@@ -1091,6 +1715,7 @@ export function ChatWorkspace({
     const presenceChannel = supabase.channel("hi:presence", {
       config: { presence: { key: user.id } },
     });
+    presenceChannelRef.current = presenceChannel;
 
     inboxChannel.on(
       "broadcast",
@@ -1175,18 +1800,38 @@ export function ChatWorkspace({
           !notifiedMsgIdsRef.current.has(message.id)
         ) {
           notifiedMsgIdsRef.current.add(message.id);
-          if (!mutedThreadIdsRef.current.has(conversationId)) {
+          const notif = notificationSettingsRef.current;
+          const quietNow = isWithinQuietHours(notif);
+          if (
+            !mutedThreadIdsRef.current.has(conversationId) &&
+            !quietNow &&
+            notif.messageNotifications
+          ) {
             if (soundEnabledRef.current) {
-              playMessageNotificationSound();
+              playMessageNotificationSound(notif.notificationSound);
             }
             if (document.visibilityState !== "visible" || !isViewing) {
               notifyIncomingMessage({
                 title: message.senderName,
                 body: message.text,
                 conversationId,
+                showPreview: notif.showMessagePreview,
               });
             }
           }
+        }
+
+        if (
+          message.sender === "them" &&
+          archivedThreadIdsRef.current.has(conversationId) &&
+          !chatSettingsRef.current.keepChatsArchived
+        ) {
+          setArchivedThreadIds((prev) => {
+            if (!prev.has(conversationId)) return prev;
+            const next = new Set(prev);
+            next.delete(conversationId);
+            return next;
+          });
         }
 
         setThreads((prev) => {
@@ -1399,8 +2044,34 @@ export function ChatWorkspace({
     inboxChannel.on(
       "broadcast",
       { event: "chat:status-updated" },
-      () => {
-        setStatusRefreshSignal((prev) => prev + 1);
+      ({ payload: rawPayload }) => {
+        const payload = rawPayload as {
+          userId?: string;
+          status?: PostedStatusItem;
+          deletedId?: string;
+        } | null;
+        if (payload?.userId && payload.status) {
+          const senderId = payload.userId;
+          const incoming = payload.status;
+          setPeerStatuses((prev) => {
+            const current = prev[senderId] ?? [];
+            const filtered = current.filter((s) => s.id !== incoming.id);
+            return {
+              ...prev,
+              [senderId]: [incoming, ...filtered],
+            };
+          });
+        } else if (payload?.userId && payload.deletedId) {
+          const senderId = payload.userId;
+          const deletedId = payload.deletedId;
+          setPeerStatuses((prev) => ({
+            ...prev,
+            [senderId]: (prev[senderId] ?? []).filter(
+              (s) => s.id !== deletedId
+            ),
+          }));
+        }
+        void loadStatuses();
       }
     );
 
@@ -1504,7 +2175,7 @@ export function ChatWorkspace({
     });
 
     presenceChannel.subscribe((status) => {
-      if (status === "SUBSCRIBED") {
+      if (status === "SUBSCRIBED" && showOnlineStatusRef.current) {
         void presenceChannel.track({
           userId: user.id,
           onlineAt: new Date().toISOString(),
@@ -1518,11 +2189,12 @@ export function ChatWorkspace({
         clearTimeout(timer);
       }
       expiryTimers.clear();
+      presenceChannelRef.current = null;
       void supabase.removeChannel(inboxChannel);
       void supabase.removeChannel(presenceChannel);
       supabaseRef.current = null;
     };
-  }, [acknowledgeDelivered, loadMessages, refreshThreads, user.id]);
+  }, [acknowledgeDelivered, loadMessages, loadStatuses, refreshThreads, user.id]);
 
   useEffect(() => {
     if (socketConnected) return;
@@ -2810,8 +3482,15 @@ export function ChatWorkspace({
     setActionMsgId(null);
   }
 
-  const totalUnread = threads.reduce((acc, t) => acc + t.unreadCount, 0);
-  const directThreads = threads.filter((t) => !t.isSelf);
+  const activeThreads = threads.filter((t) => !archivedThreadIds.has(t.id));
+  const archivedThreadsList = threads.filter((t) => archivedThreadIds.has(t.id));
+  const archivedUnreadCount = archivedThreadsList.reduce(
+    (acc, t) => acc + t.unreadCount,
+    0
+  );
+  const totalUnread = activeThreads.reduce((acc, t) => acc + t.unreadCount, 0);
+  const directThreads = activeThreads.filter((t) => !t.isSelf);
+  const chatStrings = getChatStrings(chatSettings.language);
   const isThreadPeerOnline = activeThread
     ? activeThread.isSelf || onlineUserIds.has(activeThread.peerId)
     : false;
@@ -3051,7 +3730,7 @@ export function ChatWorkspace({
     mediaItems: profileMediaItems,
     loadingMedia: profileMediaLoading,
     soundEnabled,
-    onToggleSound: () => setSoundEnabled((prev) => !prev),
+    onToggleSound: handleToggleSound,
     mediaVisible,
     onToggleMediaVisible: () => setMediaVisible((prev) => !prev),
     isFavorited: profileFavorited,
@@ -3090,7 +3769,9 @@ export function ChatWorkspace({
     <div
       ref={setWorkspaceEl}
       style={appThemeStyle}
-      className="flex h-[100dvh] w-full overflow-hidden bg-[var(--chat-bg)] text-[var(--chat-text)] transition-colors duration-200 md:gap-3 md:p-3 lg:gap-4 lg:p-4"
+      className={`flex h-[100dvh] w-full overflow-hidden bg-[var(--chat-bg)] text-[var(--chat-text)] transition-colors duration-200 md:gap-3 md:p-3 lg:gap-4 lg:p-4 ${
+        appearanceSettings.reduceMotion ? "hiee-reduce-motion" : ""
+      }`}
     >
       {/* WebRTC Audio/Video Call Modal + Incoming Call Banner */}
       <WebRtcCallOverlay
@@ -3291,23 +3972,28 @@ export function ChatWorkspace({
                 setShowDesktopProfile(false);
               }}
               title="Status"
-              className={`flex w-full items-center justify-center gap-3 rounded-2xl p-2.5 text-sm font-semibold transition lg:justify-start lg:px-3.5 lg:py-2.5 ${navSection === "updates"
+              className={`relative flex w-full items-center justify-center gap-3 rounded-2xl p-2.5 text-sm font-semibold transition lg:justify-start lg:px-3.5 lg:py-2.5 ${navSection === "updates"
                 ? "bg-[var(--chat-accent)] text-white shadow-xs"
                 : "text-white/80 hover:bg-white/10 hover:text-white"
                 }`}
             >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                className="h-5 w-5 lg:h-4.5 lg:w-4.5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-              </svg>
+              <span className="relative flex items-center justify-center">
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  className="h-5 w-5 lg:h-4.5 lg:w-4.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                </svg>
+                {unseenStatusCount > 0 && (
+                  <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-[#25D366] ring-2 ring-[#452F56]" />
+                )}
+              </span>
               <span className="hidden lg:inline">Status</span>
             </button>
 
@@ -3413,7 +4099,7 @@ export function ChatWorkspace({
                 user={user}
                 onUserUpdated={setUser}
                 soundEnabled={soundEnabled}
-                onToggleSound={() => setSoundEnabled((prev) => !prev)}
+                onToggleSound={handleToggleSound}
                 onMarkAllRead={handleMarkAllRead}
                 appThemeId={appThemeId}
                 onSelectAppTheme={handleSelectAppTheme}
@@ -3464,17 +4150,31 @@ export function ChatWorkspace({
           onSelectAppTheme={handleSelectAppTheme}
           onOpenThemes={() => setNavSection("theme")}
           soundEnabled={soundEnabled}
-          onToggleSound={() => setSoundEnabled((prev) => !prev)}
+          onToggleSound={handleToggleSound}
           readReceiptsEnabled={readReceiptsEnabled}
           onToggleReadReceipts={() => setReadReceiptsEnabled((prev) => !prev)}
           showOnlineStatus={showOnlineStatus}
           onToggleShowOnlineStatus={() => setShowOnlineStatus((prev) => !prev)}
-          enterKeySends={enterKeySends}
-          onToggleEnterKeySends={() => setEnterKeySends((prev) => !prev)}
+          chatSettings={chatSettings}
+          onUpdateChatSettings={handleUpdateChatSettings}
+          archivedCount={archivedThreadsList.length}
+          onOpenArchivedChats={() => {
+            setNavSection("chats");
+            setActiveTab("archived");
+            setMobileShowChat(false);
+          }}
+          onUnarchiveAllChats={() => setArchivedThreadIds(new Set())}
+          onExportChatsBackup={handleExportChatsBackup}
           chatTextSize={chatTextSize}
-          onChangeChatTextSize={setChatTextSize}
+          onChangeChatTextSize={(size) =>
+            void handleUpdateAppearanceSettings({ textSize: size })
+          }
           bubbleStyle={bubbleStyle}
-          onChangeBubbleStyle={setBubbleStyle}
+          onChangeBubbleStyle={(style) =>
+            void handleUpdateAppearanceSettings({ bubbleStyle: style })
+          }
+          appearanceSettings={appearanceSettings}
+          onUpdateAppearanceSettings={handleUpdateAppearanceSettings}
           threads={threads}
           mutedThreadIds={mutedThreadIds}
           onUnmuteThread={(id) =>
@@ -3485,6 +4185,13 @@ export function ChatWorkspace({
             })
           }
           blockedThreadIds={blockedThreadIds}
+          onBlockThread={(id) =>
+            setBlockedThreadIds((prev) => {
+              const next = new Set(prev);
+              next.add(id);
+              return next;
+            })
+          }
           onUnblockThread={(id) =>
             setBlockedThreadIds((prev) => {
               const next = new Set(prev);
@@ -3492,6 +4199,19 @@ export function ChatWorkspace({
               return next;
             })
           }
+          privacySettings={privacySettings}
+          onUpdatePrivacy={handleUpdatePrivacy}
+          notificationSettings={notificationSettings}
+          onUpdateNotifications={handleUpdateNotifications}
+          appLockEnabled={Boolean(appLockPin)}
+          onSaveAppLock={handleSaveAppLock}
+          onLockNow={() => {
+            if (appLockPin) {
+              setAppLockInput("");
+              setAppLockError(null);
+              setIsAppLocked(true);
+            }
+          }}
           showMobileDetail={showMobileSettingsDetail}
           onSetShowMobileDetail={setShowMobileSettingsDetail}
         />
@@ -3521,7 +4241,19 @@ export function ChatWorkspace({
           user={user}
           myNote={myNote}
           threads={threads}
-          refreshSignal={statusRefreshSignal}
+          myStatuses={myStatuses}
+          peerStatuses={peerStatuses}
+          onStatusCreated={(saved) =>
+            setMyStatuses((prev) => [
+              saved,
+              ...prev.filter((s) => s.id !== saved.id),
+            ])
+          }
+          onStatusDeleted={(statusId) =>
+            setMyStatuses((prev) => prev.filter((s) => s.id !== statusId))
+          }
+          onMarkStatusViewed={handleMarkStatusViewed}
+          onRefreshStatuses={loadStatuses}
           mobileAddStep={mobileStatusAddStep}
           onSetMobileAddStep={setMobileStatusAddStep}
           onEditMyStatus={() => {
@@ -3593,7 +4325,7 @@ export function ChatWorkspace({
                   user={user}
                   onUserUpdated={setUser}
                   soundEnabled={soundEnabled}
-                  onToggleSound={() => setSoundEnabled((prev) => !prev)}
+                  onToggleSound={handleToggleSound}
                   onMarkAllRead={handleMarkAllRead}
                   appThemeId={appThemeId}
                   onSelectAppTheme={handleSelectAppTheme}
@@ -3609,7 +4341,7 @@ export function ChatWorkspace({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search chats..."
+                placeholder={chatStrings.searchChatsPlaceholder}
                 className="w-full rounded-full bg-[var(--chat-input-bg)] px-5 py-3 text-sm text-[var(--chat-text)] outline-none transition placeholder:text-[var(--chat-text-faint)] focus:ring-2 focus:ring-[var(--chat-accent)]/25"
               />
             </div>
@@ -3636,33 +4368,98 @@ export function ChatWorkspace({
             {/* Filter Pill Chips (3 clean pills matching mockup) */}
             {navSection !== "calls" && navSection !== "updates" && (
               <div className="relative z-10 flex items-center gap-2 overflow-x-auto px-4 pt-0.5 pb-4 sm:gap-2.5">
-                {(
-                  [
-                    { id: "all", label: `All ${threads.length}` },
-                    { id: "people", label: `Direct ${directThreads.length}` },
-                    {
-                      id: "unread",
-                      label: totalUnread > 0 ? `Unread ${totalUnread}` : "Unread 0",
-                    },
-                  ] as const
-                ).map((chip) => {
-                  const active = activeTab === chip.id;
-                  return (
-                    <button
-                      key={chip.id}
-                      type="button"
-                      onClick={() => setActiveTab(chip.id)}
-                      className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition ${active
-                        ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)] shadow-xs"
-                        : "bg-[var(--chat-surface)] text-[var(--chat-text)] hover:bg-[var(--chat-surface-hover)]"
-                        }`}
+                {activeTab === "archived" ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("all")}
+                    className="flex items-center gap-2 rounded-full bg-[var(--chat-surface-strong)] px-3.5 py-2 text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      className="h-3.5 w-3.5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
                     >
-                      {chip.label}
-                    </button>
-                  );
-                })}
+                      <polyline points="15 18 9 12 15 6" />
+                    </svg>
+                    <span>
+                      {chatStrings.backToChats} · {chatStrings.archivedLabel} ({archivedThreadsList.length})
+                    </span>
+                  </button>
+                ) : (
+                  (
+                    [
+                      { id: "all", label: `All ${activeThreads.length}` },
+                      { id: "people", label: `Direct ${directThreads.length}` },
+                      {
+                        id: "unread",
+                        label: totalUnread > 0 ? `Unread ${totalUnread}` : "Unread 0",
+                      },
+                    ] as const
+                  ).map((chip) => {
+                    const active = activeTab === chip.id;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => setActiveTab(chip.id)}
+                        className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition ${active
+                          ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)] shadow-xs"
+                          : "bg-[var(--chat-surface)] text-[var(--chat-text)] hover:bg-[var(--chat-surface-hover)]"
+                          }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })
+                )}
               </div>
             )}
+
+            {/* Archived Chats Quick Banner */}
+            {navSection === "chats" &&
+              activeTab !== "archived" &&
+              !searchQuery.trim() &&
+              archivedThreadsList.length > 0 && (
+                <div className="relative z-10 px-4 pb-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("archived")}
+                    className="flex w-full items-center justify-between rounded-2xl bg-[var(--chat-surface)] px-3.5 py-2.5 text-left transition hover:bg-[var(--chat-surface-hover)]"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--chat-accent-soft)] text-[var(--chat-accent)]">
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 24 24"
+                          className="h-4 w-4"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <polyline points="21 8 21 21 3 21 3 8" />
+                          <rect x="1" y="3" width="22" height="5" />
+                          <line x1="10" y1="12" x2="14" y2="12" />
+                        </svg>
+                      </span>
+                      <span className="text-sm font-bold text-[var(--chat-text)]">
+                        {chatStrings.archivedLabel}
+                      </span>
+                    </div>
+                    <span className="rounded-full bg-[var(--chat-surface-strong)] px-2.5 py-0.5 text-xs font-bold text-[var(--chat-accent)]">
+                      {archivedUnreadCount > 0
+                        ? `${archivedUnreadCount} unread`
+                        : archivedThreadsList.length}
+                    </span>
+                  </button>
+                </div>
+              )}
 
             {/* Scrollable List Body (Chats / Updates / Calls) */}
             <div className="relative z-10 flex-1 space-y-1.5 overflow-y-auto px-3.5 pb-24 md:pb-20">
@@ -4755,41 +5552,144 @@ export function ChatWorkspace({
                                 >
                                   {msg.attachmentType === "image" &&
                                     msg.attachmentUrl ? (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        if (
-                                          suppressBubbleClickRef.current ||
-                                          msgLongPressFiredRef.current
-                                        ) {
-                                          msgLongPressFiredRef.current = false;
-                                          return;
-                                        }
-                                        setLightboxImageUrl(msg.attachmentUrl ?? null);
-                                      }}
-                                      className="block w-full overflow-hidden rounded-[15px] transition hover:opacity-95"
-                                    >
-                                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                                      <img
-                                        src={msg.attachmentUrl}
-                                        alt={msg.attachmentLabel || "Photo"}
-                                        className="max-h-72 w-full max-w-[290px] object-cover"
-                                      />
-                                    </button>
+                                    msg.sender === "me" ||
+                                    downloadedMediaIds.has(msg.id) ||
+                                    shouldAutoDownloadMedia(
+                                      chatSettings.autoDownloadPhotos
+                                    ) ? (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (
+                                            suppressBubbleClickRef.current ||
+                                            msgLongPressFiredRef.current
+                                          ) {
+                                            msgLongPressFiredRef.current = false;
+                                            return;
+                                          }
+                                          setLightboxImageUrl(
+                                            msg.attachmentUrl ?? null
+                                          );
+                                        }}
+                                        className="block w-full overflow-hidden rounded-[15px] transition hover:opacity-95"
+                                      >
+                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                        <img
+                                          src={msg.attachmentUrl}
+                                          alt={msg.attachmentLabel || "Photo"}
+                                          className="max-h-72 w-full max-w-[290px] object-cover"
+                                        />
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setDownloadedMediaIds((prev) => {
+                                            const next = new Set(prev);
+                                            next.add(msg.id);
+                                            return next;
+                                          });
+                                        }}
+                                        className="flex min-w-[210px] items-center gap-3 rounded-[15px] bg-black/10 px-3.5 py-3 text-left transition hover:bg-black/15"
+                                      >
+                                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black/15">
+                                          <svg
+                                            aria-hidden="true"
+                                            viewBox="0 0 24 24"
+                                            className="h-5 w-5"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="2"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                          >
+                                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                            <polyline points="7 10 12 15 17 10" />
+                                            <line x1="12" y1="15" x2="12" y2="3" />
+                                          </svg>
+                                        </span>
+                                        <div className="min-w-0 flex-1">
+                                          <p className="truncate text-xs font-bold">
+                                            {msg.attachmentLabel || "Photo"}
+                                          </p>
+                                          <p className="text-[11px] opacity-75">
+                                            Tap to download
+                                            {formatAttachmentBytes(
+                                              msg.attachmentSize
+                                            )
+                                              ? ` · ${formatAttachmentBytes(
+                                                  msg.attachmentSize
+                                                )}`
+                                              : ""}
+                                          </p>
+                                        </div>
+                                      </button>
+                                    )
                                   ) : msg.attachmentType === "video" &&
                                     msg.attachmentUrl ? (
-                                    <div
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="overflow-hidden rounded-[15px] bg-black"
-                                    >
-                                      <video
-                                        src={msg.attachmentUrl}
-                                        controls
-                                        playsInline
-                                        className="max-h-72 w-full max-w-[300px]"
-                                      />
-                                    </div>
+                                    msg.sender === "me" ||
+                                    downloadedMediaIds.has(msg.id) ||
+                                    shouldAutoDownloadMedia(
+                                      chatSettings.autoDownloadVideos
+                                    ) ? (
+                                      <div
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="overflow-hidden rounded-[15px] bg-black"
+                                      >
+                                        <video
+                                          src={msg.attachmentUrl}
+                                          controls
+                                          playsInline
+                                          preload="metadata"
+                                          className="max-h-72 w-full max-w-[300px]"
+                                        />
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setDownloadedMediaIds((prev) => {
+                                            const next = new Set(prev);
+                                            next.add(msg.id);
+                                            return next;
+                                          });
+                                        }}
+                                        className="flex min-w-[210px] items-center gap-3 rounded-[15px] bg-black/10 px-3.5 py-3 text-left transition hover:bg-black/15"
+                                      >
+                                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black/15">
+                                          <svg
+                                            aria-hidden="true"
+                                            viewBox="0 0 24 24"
+                                            className="h-5 w-5"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="2"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                          >
+                                            <polygon points="5 3 19 12 5 21 5 3" />
+                                          </svg>
+                                        </span>
+                                        <div className="min-w-0 flex-1">
+                                          <p className="truncate text-xs font-bold">
+                                            {msg.attachmentLabel || "Video"}
+                                          </p>
+                                          <p className="text-[11px] opacity-75">
+                                            Tap to load video
+                                            {formatAttachmentBytes(
+                                              msg.attachmentSize
+                                            )
+                                              ? ` · ${formatAttachmentBytes(
+                                                  msg.attachmentSize
+                                                )}`
+                                              : ""}
+                                          </p>
+                                        </div>
+                                      </button>
+                                    )
                                   ) : msg.attachmentType === "file" &&
                                     msg.attachmentUrl ? (
                                     <DocumentAttachmentCard
@@ -4960,41 +5860,133 @@ export function ChatWorkspace({
                                       </div>
                                     </div>
                                   ) : (
-                                    <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-0.5">
-                                      <p className="whitespace-pre-wrap break-words">{msg.text}</p>
-                                      <span
-                                        style={{
-                                          color: isMe
-                                            ? "var(--chat-bubble-me-muted)"
-                                            : "var(--chat-bubble-them-muted)",
-                                        }}
-                                        className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] leading-none"
-                                      >
-                                        {msg.edited && (
-                                          <span className="italic opacity-85">
-                                            Edited
+                                    <div>
+                                      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-0.5">
+                                        {(() => {
+                                          const emojiCount =
+                                            appearanceSettings.largeEmoji
+                                              ? countShortEmojiOnly(msg.text)
+                                              : 0;
+                                          if (emojiCount > 0) {
+                                            return (
+                                              <p
+                                                className={
+                                                  emojiCount === 1
+                                                    ? "text-4xl leading-tight"
+                                                    : "text-3xl leading-tight"
+                                                }
+                                              >
+                                                {msg.text.trim()}
+                                              </p>
+                                            );
+                                          }
+                                          const segments = splitTextWithUrls(
+                                            msg.text
+                                          );
+                                          return (
+                                            <p className="whitespace-pre-wrap break-words">
+                                              {segments.map((seg, idx) =>
+                                                seg.type === "url" ? (
+                                                  <a
+                                                    key={`${seg.value}-${idx}`}
+                                                    href={seg.value}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    onClick={(e) =>
+                                                      e.stopPropagation()
+                                                    }
+                                                    className="underline decoration-current/60 underline-offset-2 hover:opacity-80"
+                                                  >
+                                                    {seg.value}
+                                                  </a>
+                                                ) : (
+                                                  <span key={idx}>
+                                                    {seg.value}
+                                                  </span>
+                                                )
+                                              )}
+                                            </p>
+                                          );
+                                        })()}
+                                        <span
+                                          style={{
+                                            color: isMe
+                                              ? "var(--chat-bubble-me-muted)"
+                                              : "var(--chat-bubble-them-muted)",
+                                          }}
+                                          className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10px] leading-none"
+                                        >
+                                          {msg.edited && (
+                                            <span className="italic opacity-85">
+                                              Edited
+                                            </span>
+                                          )}
+                                          <span>
+                                            {formatLocalMessageTime(
+                                              msg.createdAt,
+                                              msg.time
+                                            )}
                                           </span>
-                                        )}
-                                        <span>
-                                          {formatLocalMessageTime(
-                                            msg.createdAt,
-                                            msg.time
+                                          {isMe && (
+                                            <span
+                                              className={`font-bold ${msg.read
+                                                ? "text-[#53BDEB]"
+                                                : "opacity-75"
+                                                }`}
+                                            >
+                                              {!msg.id.startsWith("temp_") &&
+                                              (msg.read || msg.delivered)
+                                                ? "✓✓"
+                                                : "✓"}
+                                            </span>
                                           )}
                                         </span>
-                                        {isMe && (
-                                          <span
-                                            className={`font-bold ${msg.read
-                                              ? "text-[#53BDEB]"
-                                              : "opacity-75"
-                                              }`}
-                                          >
-                                            {!msg.id.startsWith("temp_") &&
-                                            (msg.read || msg.delivered)
-                                              ? "✓✓"
-                                              : "✓"}
-                                          </span>
-                                        )}
-                                      </span>
+                                      </div>
+
+                                      {appearanceSettings.showLinkPreviews &&
+                                        (() => {
+                                          const link =
+                                            extractFirstMessageLink(msg.text);
+                                          if (!link) return null;
+                                          return (
+                                            <a
+                                              href={link.url}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              onClick={(e) =>
+                                                e.stopPropagation()
+                                              }
+                                              className="mt-2 flex items-center gap-2.5 rounded-xl border border-current/15 bg-black/10 px-3 py-2 text-left transition hover:bg-black/15"
+                                            >
+                                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-black/15">
+                                                <svg
+                                                  aria-hidden="true"
+                                                  viewBox="0 0 24 24"
+                                                  className="h-4 w-4"
+                                                  fill="none"
+                                                  stroke="currentColor"
+                                                  strokeWidth="2"
+                                                  strokeLinecap="round"
+                                                  strokeLinejoin="round"
+                                                >
+                                                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                                                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                                                </svg>
+                                              </span>
+                                              <div className="min-w-0 flex-1">
+                                                <p className="truncate text-xs font-bold">
+                                                  {link.hostname}
+                                                </p>
+                                                <p className="truncate text-[11px] opacity-75">
+                                                  {link.pathname || link.url}
+                                                </p>
+                                              </div>
+                                              <span className="shrink-0 text-[11px] font-semibold opacity-80">
+                                                ↗
+                                              </span>
+                                            </a>
+                                          );
+                                        })()}
                                     </div>
                                   )}
                                 </div>
@@ -5512,7 +6504,9 @@ export function ChatWorkspace({
                           }}
                           onBlur={() => emitTyping(false)}
                           placeholder={
-                            editingMessage ? "Edit your message..." : "Type a message..."
+                            editingMessage
+                              ? "Edit your message..."
+                              : `${chatStrings.typeMessagePlaceholder}...`
                           }
                           className="max-h-36 min-h-[36px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-2 text-sm leading-5 whitespace-pre-wrap break-words text-[var(--chat-text)] outline-none placeholder:text-[var(--chat-text-faint)]"
                         />
@@ -5708,18 +6702,23 @@ export function ChatWorkspace({
                       </svg>
                     )}
                     {item.id === "updates" && (
-                      <svg
-                        aria-hidden="true"
-                        viewBox="0 0 24 24"
-                        className="h-4 w-4"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                      </svg>
+                      <span className="relative flex items-center justify-center">
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 24 24"
+                          className="h-4 w-4"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                        </svg>
+                        {unseenStatusCount > 0 && (
+                          <span className="absolute -top-1 -right-1.5 h-2 w-2 rounded-full bg-[#25D366]" />
+                        )}
+                      </span>
                     )}
                     {item.id === "profile" && (
                       <svg
@@ -6079,6 +7078,35 @@ export function ChatWorkspace({
               <button
                 type="button"
                 onClick={() => {
+                  const id = threadMenu.thread.id;
+                  const currentlyArchived = archivedThreadIds.has(id);
+                  setThreadMenu(null);
+                  setArchivedThreadIds((prev) => {
+                    const next = new Set(prev);
+                    if (currentlyArchived) next.delete(id);
+                    else next.add(id);
+                    return next;
+                  });
+                  if (!currentlyArchived && selectedId === id) {
+                    const nextThread = threads.find(
+                      (t) => t.id !== id && !archivedThreadIds.has(t.id)
+                    );
+                    setSelectedId(nextThread?.id ?? null);
+                    setMobileShowChat(false);
+                  }
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+              >
+                <span>
+                  {archivedThreadIds.has(threadMenu.thread.id)
+                    ? chatStrings.unarchiveChat
+                    : chatStrings.archiveChat}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   const target = threadMenu.thread;
                   setThreadMenu(null);
                   setThreadConfirmAction({ thread: target, mode: "clear" });
@@ -6398,7 +7426,7 @@ export function ChatWorkspace({
               )
             }
             soundEnabled={soundEnabled}
-            onToggleSound={() => setSoundEnabled((prev) => !prev)}
+            onToggleSound={handleToggleSound}
             mediaVisible={mediaVisible}
             onToggleMediaVisible={() => setMediaVisible((prev) => !prev)}
             onMarkAllRead={handleMarkAllRead}
@@ -6451,6 +7479,69 @@ export function ChatWorkspace({
             onClick={(e) => e.stopPropagation()}
             className="max-h-[90dvh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
           />
+        </div>
+      )}
+      {/* App Lock Overlay */}
+      {isAppLocked && appLockPin && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-5 backdrop-blur-xl">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (appLockInput.trim() === appLockPin) {
+                setIsAppLocked(false);
+                setAppLockInput("");
+                setAppLockError(null);
+              } else {
+                setAppLockError("Incorrect PIN. Please try again.");
+                setAppLockInput("");
+              }
+            }}
+            className="auth-fade-up w-full max-w-xs rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-modal-bg)] p-6 text-center text-[var(--chat-text)] shadow-2xl"
+          >
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--chat-surface-strong)] text-[var(--chat-accent)]">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-6 w-6"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <rect x="3" y="11" width="18" height="11" rx="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              </svg>
+            </div>
+            <h2 className="text-lg font-bold text-[var(--chat-text)]">
+              Hiee! is locked
+            </h2>
+            <p className="mt-1 text-xs text-[var(--chat-text-muted)]">
+              Enter your App Lock PIN to continue
+            </p>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={6}
+              autoFocus
+              value={appLockInput}
+              onChange={(e) => {
+                setAppLockInput(e.target.value.replace(/\D/g, ""));
+                setAppLockError(null);
+              }}
+              placeholder="••••"
+              className="mt-4 w-full rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-input-bg)] px-4 py-3 text-center text-lg font-bold tracking-[0.4em] text-[var(--chat-text)] outline-none focus:border-[var(--chat-accent)]"
+            />
+            {appLockError && (
+              <p className="mt-2 text-xs font-medium text-red-500">
+                {appLockError}
+              </p>
+            )}
+            <button
+              type="submit"
+              className="mt-4 w-full rounded-full bg-[var(--chat-accent)] py-2.5 text-sm font-bold text-white transition hover:bg-[var(--chat-accent-hover)]"
+            >
+              Unlock
+            </button>
+          </form>
         </div>
       )}
     </div>

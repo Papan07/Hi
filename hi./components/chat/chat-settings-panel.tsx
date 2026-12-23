@@ -1,9 +1,41 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { logoutAndNavigate } from "@/lib/auth/client-logout";
 import type { AuthUser } from "@/components/auth-portal";
+import type {
+  PrivacySettingsData,
+  VisibilityOption,
+} from "@/lib/chat/privacy";
+import {
+  NOTIFICATION_SOUND_OPTIONS,
+  RINGTONE_OPTIONS,
+  isWithinQuietHours,
+  type NotificationSettingsData,
+  type NotificationSoundOption,
+  type RingtoneOption,
+} from "@/lib/chat/notifications";
+import {
+  getBrowserNotificationPermission,
+  notifyIncomingMessage,
+  playMessageNotificationSound,
+  previewRingtone,
+  requestNotificationPermissionExplicit,
+} from "@/lib/chat/sound-effects";
+import {
+  AUTO_DOWNLOAD_OPTIONS,
+  LANGUAGE_OPTIONS,
+  getChatStrings,
+  type AppLanguageOption,
+  type AutoDownloadOption,
+  type ChatSettingsData,
+} from "@/lib/chat/chat-settings";
+import {
+  BUBBLE_STYLE_OPTIONS,
+  TEXT_SIZE_OPTIONS,
+  type AppearanceSettingsData,
+} from "@/lib/chat/appearance";
 import { getAppTheme, type AppThemeMode } from "@/lib/chat/themes";
 import type { SerializedThread } from "@/lib/chat/server";
 
@@ -34,8 +66,6 @@ interface ChatSettingsPanelProps {
   onToggleReadReceipts: () => void;
   showOnlineStatus: boolean;
   onToggleShowOnlineStatus: () => void;
-  enterKeySends: boolean;
-  onToggleEnterKeySends: () => void;
   chatTextSize: ChatTextSize;
   onChangeChatTextSize: (size: ChatTextSize) => void;
   bubbleStyle: ChatBubbleStyle;
@@ -44,7 +74,37 @@ interface ChatSettingsPanelProps {
   mutedThreadIds: Set<string>;
   onUnmuteThread: (threadId: string) => void;
   blockedThreadIds: Set<string>;
+  onBlockThread?: (threadId: string) => void;
   onUnblockThread: (threadId: string) => void;
+  privacySettings: PrivacySettingsData;
+  onUpdatePrivacy: (
+    patch: Partial<PrivacySettingsData> & {
+      twoStepAction?: "enable" | "disable";
+      twoStepPin?: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  notificationSettings: NotificationSettingsData;
+  onUpdateNotifications: (
+    patch: Partial<NotificationSettingsData>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  chatSettings: ChatSettingsData;
+  onUpdateChatSettings: (
+    patch: Partial<ChatSettingsData>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  archivedCount: number;
+  onOpenArchivedChats: () => void;
+  onUnarchiveAllChats: () => void;
+  onExportChatsBackup: () => Promise<{
+    threadCount: number;
+    messageCount: number;
+  }>;
+  appearanceSettings: AppearanceSettingsData;
+  onUpdateAppearanceSettings: (
+    patch: Partial<AppearanceSettingsData>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  appLockEnabled: boolean;
+  onSaveAppLock: (pin: string | null) => void;
+  onLockNow: () => void;
   showMobileDetail: boolean;
   onSetShowMobileDetail: (show: boolean) => void;
 }
@@ -92,8 +152,18 @@ const HELP_ARTICLES = [
     title: "Report a problem",
     subtitle: "Tell us what went wrong",
     detail:
-      "Use the three-dot menu inside any chat to report spam or abuse, or contact support below with your User ID so we can inspect the issue.",
+      "Use the three-dot menu inside any chat to report spam or abuse, or contact our team at hieechatofficial@gmail.com with your User ID so we can inspect the issue.",
   },
+] as const;
+
+const SUPPORT_EMAIL = "hieechatofficial@gmail.com";
+const SUPPORT_CATEGORIES = [
+  "Bug report",
+  "Account & Login",
+  "Calls & Audio",
+  "Notifications",
+  "Safety & Abuse",
+  "Other",
 ] as const;
 
 function SquareCheckbox({
@@ -193,8 +263,6 @@ export function ChatSettingsPanel({
   onToggleReadReceipts,
   showOnlineStatus,
   onToggleShowOnlineStatus,
-  enterKeySends,
-  onToggleEnterKeySends,
   chatTextSize,
   onChangeChatTextSize,
   bubbleStyle,
@@ -203,7 +271,23 @@ export function ChatSettingsPanel({
   mutedThreadIds,
   onUnmuteThread,
   blockedThreadIds,
+  onBlockThread,
   onUnblockThread,
+  privacySettings,
+  onUpdatePrivacy,
+  notificationSettings,
+  onUpdateNotifications,
+  chatSettings,
+  onUpdateChatSettings,
+  archivedCount,
+  onOpenArchivedChats,
+  onUnarchiveAllChats,
+  onExportChatsBackup,
+  appearanceSettings,
+  onUpdateAppearanceSettings,
+  appLockEnabled,
+  onSaveAppLock,
+  onLockNow,
   showMobileDetail,
   onSetShowMobileDetail,
 }: ChatSettingsPanelProps) {
@@ -221,46 +305,199 @@ export function ChatSettingsPanel({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
+  // Security: change password via OTP
+  const [passwordPanelOpen, setPasswordPanelOpen] = useState(false);
+  const [pwStep, setPwStep] = useState<"idle" | "otp">("idle");
+  const [pwOtp, setPwOtp] = useState("");
+  const [pwNewPassword, setPwNewPassword] = useState("");
+  const [pwLoading, setPwLoading] = useState(false);
+  const [pwMessage, setPwMessage] = useState<string | null>(null);
+  const [pwError, setPwError] = useState<string | null>(null);
+
+  // Danger Zone: delete account
+  const [deletePanelOpen, setDeletePanelOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
   // Privacy controls
-  const [lastSeenVis, setLastSeenVis] = useState("Everyone");
-  const [photoVis, setPhotoVis] = useState("Everyone");
-  const [aboutVis, setAboutVis] = useState("Everyone");
-  const [statusVis, setStatusVis] = useState("Everyone");
-  const [twoStepPin, setTwoStepPin] = useState(false);
-  const [appLock, setAppLock] = useState(false);
+  const [privacyNotice, setPrivacyNotice] = useState<string | null>(null);
+  const [privacyError, setPrivacyError] = useState<string | null>(null);
+  const [twoStepPanelOpen, setTwoStepPanelOpen] = useState(false);
+  const [twoStepPinInput, setTwoStepPinInput] = useState("");
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [appLockPanelOpen, setAppLockPanelOpen] = useState(false);
+  const [appLockPinInput, setAppLockPinInput] = useState("");
   const [showBlockedList, setShowBlockedList] = useState(false);
+  const [blockCandidateId, setBlockCandidateId] = useState("");
 
   // Notification controls
-  const [showMsgPreview, setShowMsgPreview] = useState(true);
-  const [notifSound, setNotifSound] = useState("Chime");
-  const [groupNotifs, setGroupNotifs] = useState(true);
-  const [onlyMentioned, setOnlyMentioned] = useState(false);
-  const [callNotifs, setCallNotifs] = useState(true);
-  const [ringtone, setRingtone] = useState("Sunrise");
-  const [quietHours, setQuietHours] = useState(false);
+  const [notifNotice, setNotifNotice] = useState<string | null>(null);
+  const [notifError, setNotifError] = useState<string | null>(null);
+  const [savingNotif, setSavingNotif] = useState(false);
+  const [browserNotifPerm, setBrowserNotifPerm] = useState<
+    NotificationPermission | "unsupported"
+  >("default");
+  const [hasNativeNotifyBridge, setHasNativeNotifyBridge] = useState(false);
+
+  useEffect(() => {
+    void Promise.resolve().then(() => {
+      setBrowserNotifPerm(getBrowserNotificationPermission());
+      setHasNativeNotifyBridge(
+        typeof window !== "undefined" &&
+          Boolean(window.HieeNativeNotify?.showMessageNotification)
+      );
+    });
+  }, []);
+
+  async function updateNotificationField(
+    patch: Partial<NotificationSettingsData>
+  ) {
+    setNotifError(null);
+    setNotifNotice(null);
+    setSavingNotif(true);
+    const res = await onUpdateNotifications(patch);
+    setSavingNotif(false);
+    if (res.ok) {
+      setNotifNotice("Notification settings saved ✓");
+    } else {
+      setNotifError(res.error || "Failed to save notification settings.");
+    }
+  }
 
   // Chats controls
-  const [autoDownloadPhotos, setAutoDownloadPhotos] = useState("Wi-Fi only");
-  const [autoDownloadVideos, setAutoDownloadVideos] = useState("Wi-Fi only");
-  const [keepArchived, setKeepArchived] = useState(true);
-  const [language, setLanguage] = useState("English");
+  const [chatsNotice, setChatsNotice] = useState<string | null>(null);
+  const [chatsError, setChatsError] = useState<string | null>(null);
+  const [savingChats, setSavingChats] = useState(false);
+  const [backingUpChats, setBackingUpChats] = useState(false);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const chatStrings = getChatStrings(chatSettings.language);
+
+  async function updateChatField(patch: Partial<ChatSettingsData>) {
+    setChatsError(null);
+    setChatsNotice(null);
+    setSavingChats(true);
+    const res = await onUpdateChatSettings(patch);
+    setSavingChats(false);
+    if (res.ok) {
+      setChatsNotice("Chat settings saved ✓");
+    } else {
+      setChatsError(res.error || "Failed to save chat settings.");
+    }
+  }
 
   // Appearance controls
-  const [largeEmoji, setLargeEmoji] = useState(true);
-  const [reduceMotion, setReduceMotion] = useState(false);
-  const [showLinkPreviews, setShowLinkPreviews] = useState(true);
+  const [appearanceNotice, setAppearanceNotice] = useState<string | null>(null);
+  const [appearanceError, setAppearanceError] = useState<string | null>(null);
+  const [savingAppearance, setSavingAppearance] = useState(false);
+
+  async function updateAppearanceField(
+    patch: Partial<AppearanceSettingsData>
+  ) {
+    setAppearanceError(null);
+    setAppearanceNotice(null);
+    setSavingAppearance(true);
+    const res = await onUpdateAppearanceSettings(patch);
+    setSavingAppearance(false);
+    if (res.ok) {
+      setAppearanceNotice("Appearance saved ✓");
+    } else {
+      setAppearanceError(res.error || "Failed to save appearance settings.");
+    }
+  }
 
   // Help controls
   const [helpQuery, setHelpQuery] = useState("");
   const [expandedArticle, setExpandedArticle] = useState<string | null>(null);
   const [showTerms, setShowTerms] = useState(false);
+  const [supportFormOpen, setSupportFormOpen] = useState(false);
+  const [supportCategory, setSupportCategory] =
+    useState<(typeof SUPPORT_CATEGORIES)[number]>("Bug report");
+  const [supportSubject, setSupportSubject] = useState("");
+  const [supportMessage, setSupportMessage] = useState("");
+  const [includeDiagnostics, setIncludeDiagnostics] = useState(true);
+  const [sendingSupport, setSendingSupport] = useState(false);
   const [supportNotice, setSupportNotice] = useState<string | null>(null);
+  const [supportError, setSupportError] = useState<string | null>(null);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+  const [copiedUserId, setCopiedUserId] = useState(false);
+
+  async function handleSubmitSupport(event: React.FormEvent) {
+    event.preventDefault();
+    setSupportError(null);
+    setSupportNotice(null);
+    setSendingSupport(true);
+    try {
+      const diagnostics = includeDiagnostics
+        ? [
+            `App Version: Hiee! 1.0`,
+            `Theme: ${appThemeId}`,
+            typeof navigator !== "undefined"
+              ? `Platform: ${navigator.platform || "unknown"}`
+              : null,
+            typeof navigator !== "undefined"
+              ? `UserAgent: ${navigator.userAgent.slice(0, 140)}`
+              : null,
+          ]
+            .filter(Boolean)
+            .join("\n")
+        : null;
+
+      const res = await fetch("/api/support", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: supportCategory,
+          subject: supportSubject.trim(),
+          message: supportMessage.trim(),
+          diagnostics,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        sentTo?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || "Could not send support message.");
+      }
+      setSupportSubject("");
+      setSupportMessage("");
+      setSupportFormOpen(false);
+      setSupportNotice(
+        `Support request sent to ${data.sentTo || SUPPORT_EMAIL} ✓`
+      );
+    } catch (err) {
+      setSupportError(
+        err instanceof Error ? err.message : "Could not send support message."
+      );
+    } finally {
+      setSendingSupport(false);
+    }
+  }
 
   const currentTheme = getAppTheme(appThemeId);
   const isDarkMode = currentTheme.mode === "dark";
   const mutedThreads = threads.filter((t) => mutedThreadIds.has(t.id));
   const blockedThreads = threads.filter((t) => blockedThreadIds.has(t.id));
+  const unblockableDirectThreads = threads.filter(
+    (t) => !t.isSelf && !blockedThreadIds.has(t.id)
+  );
+
+  async function updateVisibilityField(
+    field: "lastSeenVis" | "photoVis" | "aboutVis" | "statusVis",
+    value: VisibilityOption
+  ) {
+    setPrivacyError(null);
+    setPrivacyNotice(null);
+    setSavingPrivacy(true);
+    const result = await onUpdatePrivacy({ [field]: value });
+    setSavingPrivacy(false);
+    if (result.ok) {
+      setPrivacyNotice("Privacy setting saved ✓");
+    } else {
+      setPrivacyError(result.error || "Failed to save privacy setting.");
+    }
+  }
 
   const hasUnsavedAccountChanges =
     displayName.trim() !== user.name ||
@@ -338,38 +575,109 @@ export function ChatSettingsPanel({
     }
   }
 
+  async function handleRequestPasswordOtp() {
+    setPwError(null);
+    setPwMessage(null);
+    setPwLoading(true);
+    try {
+      const res = await fetch("/api/auth/reset-password/request-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: user.email }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || "Could not send verification code.");
+      }
+      setPwStep("otp");
+      setPwMessage(`Verification code sent to ${user.email}.`);
+    } catch (err) {
+      setPwError(
+        err instanceof Error ? err.message : "Could not send verification code."
+      );
+    } finally {
+      setPwLoading(false);
+    }
+  }
+
+  async function handleConfirmPasswordReset(event: React.FormEvent) {
+    event.preventDefault();
+    setPwError(null);
+    setPwMessage(null);
+    setPwLoading(true);
+    try {
+      const res = await fetch("/api/auth/reset-password/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: user.email,
+          code: pwOtp.trim(),
+          newPassword: pwNewPassword,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || "Could not update password.");
+      }
+      setPwStep("idle");
+      setPwOtp("");
+      setPwNewPassword("");
+      setPwMessage("Password updated ✓");
+    } catch (err) {
+      setPwError(
+        err instanceof Error ? err.message : "Could not update password."
+      );
+    } finally {
+      setPwLoading(false);
+    }
+  }
+
+  async function handleDeleteAccount(event: React.FormEvent) {
+    event.preventDefault();
+    setDeleteError(null);
+    setDeletingAccount(true);
+    try {
+      const res = await fetch("/api/auth/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmText: deleteConfirmText.trim() }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || "Could not delete account.");
+      }
+      try {
+        window.localStorage.removeItem("hi_chat_prefs_v1");
+        window.localStorage.removeItem(`hi_user_avatar_${user.id}`);
+      } catch {
+        // Ignore storage errors.
+      }
+      window.location.replace("/");
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : "Could not delete account."
+      );
+      setDeletingAccount(false);
+    }
+  }
+
   function toggleDarkMode() {
     onSelectAppTheme(isDarkMode ? "hiee-daylight" : "hiee-midnight");
   }
 
-  function handleExportBackup() {
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      user: {
-        id: user.id,
-        name: user.name,
-        username: user.username,
-        email: user.email,
-      },
-      threadCount: threads.length,
-      threads: threads.map((t) => ({
-        id: t.id,
-        name: t.name,
-        handle: t.handle,
-        lastMessageText: t.lastMessageText,
-        lastMessageTime: t.lastMessageTime,
-      })),
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "hiee-chats-backup.json";
-    link.click();
-    URL.revokeObjectURL(url);
-    setBackupNotice("Backup downloaded just now");
+  async function handleExportBackup() {
+    setBackingUpChats(true);
+    setChatsError(null);
+    try {
+      const { threadCount, messageCount } = await onExportChatsBackup();
+      setBackupNotice(
+        `Backed up ${threadCount} chats (${messageCount} messages) ✓`
+      );
+    } catch {
+      setChatsError("Could not export chat backup.");
+    } finally {
+      setBackingUpChats(false);
+    }
   }
 
   const filteredArticles = HELP_ARTICLES.filter((article) => {
@@ -423,7 +731,7 @@ export function ChatSettingsPanel({
         className={`relative flex h-full flex-1 flex-col overflow-y-auto bg-[var(--chat-panel-bg,var(--chat-bg))] text-[var(--chat-text)] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:rounded-[26px] ${showMobileDetail ? "flex" : "hidden md:flex"
           }`}
       >
-        <div className="flex w-full flex-col px-6 py-6 sm:px-9 sm:py-8">
+        <div className="flex w-full shrink-0 flex-col px-6 py-6 pb-28 sm:px-9 sm:py-8 md:pb-8">
           {/* Mobile Back Button */}
           <button
             type="button"
@@ -690,30 +998,218 @@ export function ChatSettingsPanel({
                 </div>
               </div>
 
-              <div className="mt-7">
-                <button
-                  type="button"
-                  disabled={loggingOut}
-                  onClick={() => void handleLogout("/")}
-                  className="rounded-full bg-[var(--chat-surface)] px-5 py-2.5 text-xs font-bold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-60"
-                >
-                  {loggingOut ? "Logging out..." : "Log out"}
-                </button>
+              <div className="mt-7 space-y-3 border-t border-[var(--chat-border)] pt-6">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
+                  SECURITY &amp; ACCOUNT
+                </p>
+
+                {/* Change Password */}
+                <div className="rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold text-[var(--chat-text)]">
+                        Change password
+                      </p>
+                      <p className="text-xs text-[var(--chat-text-muted)]">
+                        Verify via email OTP ({user.email})
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPasswordPanelOpen((prev) => !prev);
+                        setPwError(null);
+                        setPwMessage(null);
+                      }}
+                      className="rounded-full bg-[var(--chat-panel-bg,#FFFFFF)] px-3.5 py-1.5 text-xs font-bold text-[var(--chat-text)] transition hover:opacity-85"
+                    >
+                      {passwordPanelOpen ? "Close" : "Change"}
+                    </button>
+                  </div>
+
+                  {passwordPanelOpen && (
+                    <div className="mt-3.5 space-y-3 border-t border-[var(--chat-border)] pt-3.5">
+                      {pwStep === "idle" ? (
+                        <button
+                          type="button"
+                          disabled={pwLoading}
+                          onClick={() => void handleRequestPasswordOtp()}
+                          className="rounded-full bg-[var(--chat-pill-bg)] px-4 py-2 text-xs font-bold text-[var(--chat-pill-text)] transition hover:opacity-90 disabled:opacity-50"
+                        >
+                          {pwLoading
+                            ? "Sending code..."
+                            : "Send verification code"}
+                        </button>
+                      ) : (
+                        <form
+                          onSubmit={handleConfirmPasswordReset}
+                          className="space-y-2.5"
+                        >
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            value={pwOtp}
+                            onChange={(e) => setPwOtp(e.target.value)}
+                            placeholder="Enter 6-digit email code"
+                            className="w-full rounded-xl border border-[var(--chat-border)] bg-[var(--chat-panel-bg,#FFFFFF)] px-3.5 py-2 text-sm text-[var(--chat-text)] outline-none focus:border-[var(--chat-accent)]"
+                          />
+                          <input
+                            type="password"
+                            minLength={6}
+                            value={pwNewPassword}
+                            onChange={(e) => setPwNewPassword(e.target.value)}
+                            placeholder="New password (min 6 characters)"
+                            className="w-full rounded-xl border border-[var(--chat-border)] bg-[var(--chat-panel-bg,#FFFFFF)] px-3.5 py-2 text-sm text-[var(--chat-text)] outline-none focus:border-[var(--chat-accent)]"
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="submit"
+                              disabled={pwLoading}
+                              className="rounded-full bg-[var(--chat-pill-bg)] px-4 py-2 text-xs font-bold text-[var(--chat-pill-text)] disabled:opacity-50"
+                            >
+                              {pwLoading ? "Updating..." : "Update password"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={pwLoading}
+                              onClick={() => void handleRequestPasswordOtp()}
+                              className="rounded-full bg-[var(--chat-surface-hover)] px-3.5 py-2 text-xs font-semibold text-[var(--chat-text)]"
+                            >
+                              Resend code
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      {pwMessage && (
+                        <p className="text-xs font-semibold text-[#36C575]">
+                          {pwMessage}
+                        </p>
+                      )}
+                      {pwError && (
+                        <p className="text-xs font-medium text-red-500">
+                          {pwError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Switch / Create / Log out */}
+                <div className="flex flex-wrap gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={loggingOut}
+                    onClick={() => void handleLogout("/login")}
+                    className="rounded-full bg-[var(--chat-surface)] px-4 py-2.5 text-xs font-bold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-60"
+                  >
+                    Switch account
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loggingOut}
+                    onClick={() => void handleLogout("/signup")}
+                    className="rounded-full bg-[var(--chat-surface)] px-4 py-2.5 text-xs font-bold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-60"
+                  >
+                    Create new account
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loggingOut}
+                    onClick={() => void handleLogout("/")}
+                    className="rounded-full bg-[var(--chat-surface)] px-5 py-2.5 text-xs font-bold text-[#E5484D] transition hover:bg-red-500/12 disabled:opacity-60"
+                  >
+                    {loggingOut ? "Logging out..." : "Log out"}
+                  </button>
+                </div>
+
+                {/* Delete Account */}
+                <div className="rounded-2xl border border-red-500/25 bg-red-500/5 p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold text-[#D93848]">
+                        Delete account
+                      </p>
+                      <p className="text-xs text-[var(--chat-text-muted)]">
+                        Permanently remove your Hiee! account, messages, and statuses
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeletePanelOpen((prev) => !prev);
+                        setDeleteError(null);
+                      }}
+                      className="rounded-full bg-red-500/12 px-3.5 py-1.5 text-xs font-bold text-[#D93848] transition hover:bg-red-500/20"
+                    >
+                      {deletePanelOpen ? "Cancel" : "Delete"}
+                    </button>
+                  </div>
+
+                  {deletePanelOpen && (
+                    <form
+                      onSubmit={handleDeleteAccount}
+                      className="mt-3.5 space-y-2.5 border-t border-red-500/20 pt-3.5"
+                    >
+                      <p className="text-xs text-[var(--chat-text-muted)]">
+                        Type <strong className="text-[var(--chat-text)]">DELETE</strong> below to confirm.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          type="text"
+                          value={deleteConfirmText}
+                          onChange={(e) => setDeleteConfirmText(e.target.value)}
+                          placeholder='Type "DELETE"'
+                          className="min-w-0 flex-1 rounded-xl border border-red-400/40 bg-[var(--chat-panel-bg,#FFFFFF)] px-3.5 py-2 text-sm text-[var(--chat-text)] outline-none focus:border-[#D93848]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={
+                            deletingAccount ||
+                            deleteConfirmText.trim().toUpperCase() !== "DELETE"
+                          }
+                          className="rounded-full bg-[#D93848] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#B82837] disabled:opacity-50"
+                        >
+                          {deletingAccount ? "Deleting..." : "Confirm delete"}
+                        </button>
+                      </div>
+                      {deleteError && (
+                        <p className="text-xs font-medium text-red-500">
+                          {deleteError}
+                        </p>
+                      )}
+                    </form>
+                  )}
+                </div>
               </div>
             </div>
           )}
 
-          {/* 2. PRIVACY (matches design/privacy.png) */}
+          {/* 2. PRIVACY */}
           {section === "privacy" && (
             <div className="space-y-6">
-              <div>
-                <h2 className="text-2xl font-extrabold tracking-tight text-[var(--chat-text)]">
-                  Privacy
-                </h2>
-                <p className="mt-1 text-xs text-[var(--chat-text-muted)]">
-                  Choose who can see your information.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-2xl font-extrabold tracking-tight text-[var(--chat-text)]">
+                    Privacy
+                  </h2>
+                  <p className="mt-1 text-xs text-[var(--chat-text-muted)]">
+                    Choose who can see your information.
+                  </p>
+                </div>
+                {privacyNotice && (
+                  <span className="rounded-full bg-[#36C575]/15 px-3 py-1 text-xs font-semibold text-[#36C575]">
+                    {privacyNotice}
+                  </span>
+                )}
               </div>
+
+              {privacyError && (
+                <p className="rounded-xl bg-red-500/12 px-3 py-2 text-xs font-medium text-[#E5484D]">
+                  {privacyError}
+                </p>
+              )}
 
               <div className="space-y-4">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
@@ -723,24 +1219,24 @@ export function ChatSettingsPanel({
                 {(
                   [
                     {
+                      field: "lastSeenVis" as const,
                       label: "Last seen and online",
-                      value: lastSeenVis,
-                      onChange: setLastSeenVis,
+                      value: privacySettings.lastSeenVis,
                     },
                     {
+                      field: "photoVis" as const,
                       label: "Profile photo",
-                      value: photoVis,
-                      onChange: setPhotoVis,
+                      value: privacySettings.photoVis,
                     },
                     {
+                      field: "aboutVis" as const,
                       label: "About",
-                      value: aboutVis,
-                      onChange: setAboutVis,
+                      value: privacySettings.aboutVis,
                     },
                     {
+                      field: "statusVis" as const,
                       label: "Status",
-                      value: statusVis,
-                      onChange: setStatusVis,
+                      value: privacySettings.statusVis,
                     },
                   ] as const
                 ).map((row) => (
@@ -755,7 +1251,12 @@ export function ChatSettingsPanel({
                       ariaLabel={row.label}
                       value={row.value}
                       options={["Everyone", "My contacts", "Nobody"]}
-                      onChange={row.onChange}
+                      onChange={(nextVal) =>
+                        void updateVisibilityField(
+                          row.field,
+                          nextVal as VisibilityOption
+                        )
+                      }
                     />
                   </div>
                 ))}
@@ -782,38 +1283,172 @@ export function ChatSettingsPanel({
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-bold text-[var(--chat-text)]">
-                      Two-step verification
-                    </p>
-                    <p className="text-xs text-[var(--chat-text-muted)]">
-                      Ask for a PIN when you sign in
-                    </p>
+                {/* Two-step verification */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-bold text-[var(--chat-text)]">
+                        Two-step verification
+                      </p>
+                      <p className="text-xs text-[var(--chat-text-muted)]">
+                        {privacySettings.twoStepEnabled
+                          ? "Enabled · 4–6 digit PIN configured"
+                          : "Add a 4–6 digit security PIN to your account"}
+                      </p>
+                    </div>
+                    <SquareCheckbox
+                      checked={privacySettings.twoStepEnabled || twoStepPanelOpen}
+                      onChange={() => {
+                        setPrivacyError(null);
+                        setPrivacyNotice(null);
+                        if (privacySettings.twoStepEnabled) {
+                          void (async () => {
+                            setSavingPrivacy(true);
+                            const res = await onUpdatePrivacy({
+                              twoStepAction: "disable",
+                            });
+                            setSavingPrivacy(false);
+                            if (res.ok) {
+                              setTwoStepPanelOpen(false);
+                              setPrivacyNotice("Two-step verification turned off");
+                            } else {
+                              setPrivacyError(
+                                res.error || "Could not turn off PIN."
+                              );
+                            }
+                          })();
+                        } else {
+                          setTwoStepPanelOpen((prev) => !prev);
+                        }
+                      }}
+                      label="Two-step verification"
+                    />
                   </div>
-                  <SquareCheckbox
-                    checked={twoStepPin}
-                    onChange={() => setTwoStepPin((prev) => !prev)}
-                    label="Two-step verification"
-                  />
+
+                  {twoStepPanelOpen && !privacySettings.twoStepEnabled && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void (async () => {
+                          setPrivacyError(null);
+                          setSavingPrivacy(true);
+                          const res = await onUpdatePrivacy({
+                            twoStepAction: "enable",
+                            twoStepPin: twoStepPinInput.trim(),
+                          });
+                          setSavingPrivacy(false);
+                          if (res.ok) {
+                            setTwoStepPinInput("");
+                            setTwoStepPanelOpen(false);
+                            setPrivacyNotice("Two-step PIN enabled ✓");
+                          } else {
+                            setPrivacyError(res.error || "Invalid PIN.");
+                          }
+                        })();
+                      }}
+                      className="flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--chat-surface)] p-3"
+                    >
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={twoStepPinInput}
+                        onChange={(e) =>
+                          setTwoStepPinInput(e.target.value.replace(/\D/g, ""))
+                        }
+                        placeholder="Enter 4–6 digit PIN"
+                        className="min-w-0 flex-1 rounded-xl border border-[var(--chat-border)] bg-[var(--chat-panel-bg,#FFFFFF)] px-3 py-1.5 text-sm text-[var(--chat-text)] outline-none focus:border-[var(--chat-accent)]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingPrivacy || twoStepPinInput.length < 4}
+                        className="rounded-full bg-[var(--chat-pill-bg)] px-4 py-1.5 text-xs font-bold text-[var(--chat-pill-text)] disabled:opacity-50"
+                      >
+                        {savingPrivacy ? "Saving..." : "Enable PIN"}
+                      </button>
+                    </form>
+                  )}
                 </div>
 
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-bold text-[var(--chat-text)]">
-                      App lock
-                    </p>
-                    <p className="text-xs text-[var(--chat-text-muted)]">
-                      Ask for your fingerprint to open the app
-                    </p>
+                {/* App lock */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-bold text-[var(--chat-text)]">
+                        App lock
+                      </p>
+                      <p className="text-xs text-[var(--chat-text-muted)]">
+                        {appLockEnabled
+                          ? "Enabled · PIN required on app open"
+                          : "Require a 4-digit PIN to open Hiee!"}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {appLockEnabled && (
+                        <button
+                          type="button"
+                          onClick={onLockNow}
+                          className="rounded-full bg-[var(--chat-surface)] px-3 py-1 text-xs font-bold text-[var(--chat-text)] hover:bg-[var(--chat-surface-hover)]"
+                        >
+                          Lock now
+                        </button>
+                      )}
+                      <SquareCheckbox
+                        checked={appLockEnabled || appLockPanelOpen}
+                        onChange={() => {
+                          setPrivacyError(null);
+                          if (appLockEnabled) {
+                            onSaveAppLock(null);
+                            setAppLockPanelOpen(false);
+                            setPrivacyNotice("App lock disabled");
+                          } else {
+                            setAppLockPanelOpen((prev) => !prev);
+                          }
+                        }}
+                        label="App lock"
+                      />
+                    </div>
                   </div>
-                  <SquareCheckbox
-                    checked={appLock}
-                    onChange={() => setAppLock((prev) => !prev)}
-                    label="App lock"
-                  />
+
+                  {appLockPanelOpen && !appLockEnabled && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const clean = appLockPinInput.trim();
+                        if (!/^\d{4,6}$/.test(clean)) {
+                          setPrivacyError("App Lock PIN must be 4 to 6 digits.");
+                          return;
+                        }
+                        onSaveAppLock(clean);
+                        setAppLockPinInput("");
+                        setAppLockPanelOpen(false);
+                        setPrivacyNotice("App lock enabled ✓");
+                      }}
+                      className="flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--chat-surface)] p-3"
+                    >
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={appLockPinInput}
+                        onChange={(e) =>
+                          setAppLockPinInput(e.target.value.replace(/\D/g, ""))
+                        }
+                        placeholder="Set 4–6 digit App Lock PIN"
+                        className="min-w-0 flex-1 rounded-xl border border-[var(--chat-border)] bg-[var(--chat-panel-bg,#FFFFFF)] px-3 py-1.5 text-sm text-[var(--chat-text)] outline-none focus:border-[var(--chat-accent)]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={appLockPinInput.length < 4}
+                        className="rounded-full bg-[var(--chat-pill-bg)] px-4 py-1.5 text-xs font-bold text-[var(--chat-pill-text)] disabled:opacity-50"
+                      >
+                        Enable lock
+                      </button>
+                    </form>
+                  )}
                 </div>
 
+                {/* Blocked Contacts */}
                 <div>
                   <button
                     type="button"
@@ -822,21 +1457,55 @@ export function ChatSettingsPanel({
                   >
                     <div>
                       <p className="text-sm font-bold text-[var(--chat-text)]">
-                        Blocked contacts
+                        Blocked &amp; muted contacts
                       </p>
                       <p className="text-xs text-[var(--chat-text-muted)]">
                         {blockedThreads.length === 1
-                          ? "1 person"
-                          : `${blockedThreads.length} people`}
+                          ? "1 blocked"
+                          : `${blockedThreads.length} blocked`}
+                        {mutedThreads.length > 0
+                          ? ` · ${mutedThreads.length} muted`
+                          : ""}
                       </p>
                     </div>
                     <ChevronRight />
                   </button>
 
                   {showBlockedList && (
-                    <div className="mt-3 space-y-2 rounded-2xl bg-[var(--chat-surface)] p-3.5">
+                    <div className="mt-3 space-y-2.5 rounded-2xl bg-[var(--chat-surface)] p-3.5">
+                      {onBlockThread && unblockableDirectThreads.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          <select
+                            aria-label="Select contact to block"
+                            value={blockCandidateId}
+                            onChange={(e) => setBlockCandidateId(e.target.value)}
+                            className="min-w-0 flex-1 rounded-xl border border-[var(--chat-border)] bg-[var(--chat-panel-bg,#FFFFFF)] px-3 py-1.5 text-xs text-[var(--chat-text)] outline-none"
+                          >
+                            <option value="">Select contact to block...</option>
+                            {unblockableDirectThreads.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.name} ({t.handle})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!blockCandidateId}
+                            onClick={() => {
+                              if (!blockCandidateId) return;
+                              onBlockThread(blockCandidateId);
+                              setBlockCandidateId("");
+                              setPrivacyNotice("Contact blocked");
+                            }}
+                            className="rounded-full bg-[#D93848] px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-45"
+                          >
+                            Block
+                          </button>
+                        </div>
+                      )}
+
                       {blockedThreads.length === 0 &&
-                        mutedThreads.length === 0 ? (
+                      mutedThreads.length === 0 ? (
                         <p className="text-xs text-[var(--chat-text-muted)]">
                           No blocked or muted contacts.
                         </p>
@@ -888,14 +1557,87 @@ export function ChatSettingsPanel({
           {/* 3. NOTIFICATIONS (matches design/notifications.png) */}
           {section === "notifications" && (
             <div className="space-y-6">
-              <div>
-                <h2 className="text-2xl font-extrabold tracking-tight text-[var(--chat-text)]">
-                  Notifications
-                </h2>
-                <p className="mt-1 text-xs text-[var(--chat-text-muted)]">
-                  Control how Hiee! alerts you.
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-2xl font-extrabold tracking-tight text-[var(--chat-text)]">
+                    Notifications
+                  </h2>
+                  <p className="mt-1 text-xs text-[var(--chat-text-muted)]">
+                    Control how Hiee! alerts you for messages and calls.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingNotif}
+                  onClick={() => {
+                    setNotifError(null);
+                    playMessageNotificationSound(
+                      notificationSettings.notificationSound
+                    );
+                    notifyIncomingMessage({
+                      title: "Hiee! Test Notification",
+                      body: "New message alert preview is enabled.",
+                      conversationId: "test-preview",
+                      showPreview: notificationSettings.showMessagePreview,
+                    });
+                    setNotifNotice(
+                      notificationSettings.notificationSound === "Silent"
+                        ? "Test banner triggered (sound is Silent)."
+                        : `Played ${notificationSettings.notificationSound} alert ✓`
+                    );
+                  }}
+                  className="rounded-xl border border-[var(--chat-border)] bg-[var(--chat-panel-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-muted)] disabled:opacity-50"
+                >
+                  Test alert
+                </button>
               </div>
+
+              {!hasNativeNotifyBridge &&
+                browserNotifPerm !== "granted" &&
+                browserNotifPerm !== "unsupported" && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface-muted)] px-4 py-3">
+                    <div>
+                      <p className="text-xs font-bold text-[var(--chat-text)]">
+                        {browserNotifPerm === "denied"
+                          ? "Browser notifications are blocked"
+                          : "Enable browser notifications"}
+                      </p>
+                      <p className="text-[11px] text-[var(--chat-text-muted)]">
+                        {browserNotifPerm === "denied"
+                          ? "Allow notifications in your browser site settings to see desktop banners."
+                          : "Allow banners so alerts appear even when Hiee! is in the background."}
+                      </p>
+                    </div>
+                    {browserNotifPerm === "default" && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const perm =
+                            await requestNotificationPermissionExplicit();
+                          setBrowserNotifPerm(perm);
+                          if (perm === "granted") {
+                            setNotifNotice("Browser notifications enabled ✓");
+                          }
+                        }}
+                        className="rounded-xl bg-[var(--chat-accent)] px-3 py-1.5 text-xs font-semibold text-white transition hover:opacity-90"
+                      >
+                        Allow
+                      </button>
+                    )}
+                  </div>
+                )}
+
+              {(notifNotice || notifError) && (
+                <p
+                  className={`rounded-xl px-3 py-2 text-xs font-medium ${
+                    notifError
+                      ? "border border-red-400/30 bg-red-500/10 text-red-500"
+                      : "border border-emerald-400/30 bg-emerald-500/10 text-emerald-600"
+                  }`}
+                >
+                  {notifError || notifNotice}
+                </p>
+              )}
 
               <div className="space-y-4">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
@@ -908,12 +1650,17 @@ export function ChatSettingsPanel({
                       Message notifications
                     </p>
                     <p className="text-xs text-[var(--chat-text-muted)]">
-                      Banners for new messages
+                      Sounds and banners for new messages
                     </p>
                   </div>
                   <SquareCheckbox
-                    checked={soundEnabled}
-                    onChange={onToggleSound}
+                    checked={notificationSettings.messageNotifications}
+                    onChange={() =>
+                      void updateNotificationField({
+                        messageNotifications:
+                          !notificationSettings.messageNotifications,
+                      })
+                    }
                     label="Message notifications"
                   />
                 </div>
@@ -924,12 +1671,17 @@ export function ChatSettingsPanel({
                       Show message preview
                     </p>
                     <p className="text-xs text-[var(--chat-text-muted)]">
-                      Display text in the banner
+                      Display message text in notifications
                     </p>
                   </div>
                   <SquareCheckbox
-                    checked={showMsgPreview}
-                    onChange={() => setShowMsgPreview((prev) => !prev)}
+                    checked={notificationSettings.showMessagePreview}
+                    onChange={() =>
+                      void updateNotificationField({
+                        showMessagePreview:
+                          !notificationSettings.showMessagePreview,
+                      })
+                    }
                     label="Show message preview"
                   />
                 </div>
@@ -940,9 +1692,15 @@ export function ChatSettingsPanel({
                   </span>
                   <SelectPill
                     ariaLabel="Notification sound"
-                    value={notifSound}
-                    options={["Chime", "Pop", "Soft Bell", "Silent"]}
-                    onChange={setNotifSound}
+                    value={notificationSettings.notificationSound}
+                    options={NOTIFICATION_SOUND_OPTIONS}
+                    onChange={(val) => {
+                      const sound = val as NotificationSoundOption;
+                      playMessageNotificationSound(sound);
+                      void updateNotificationField({
+                        notificationSound: sound,
+                      });
+                    }}
                   />
                 </div>
               </div>
@@ -962,8 +1720,13 @@ export function ChatSettingsPanel({
                     </p>
                   </div>
                   <SquareCheckbox
-                    checked={groupNotifs}
-                    onChange={() => setGroupNotifs((prev) => !prev)}
+                    checked={notificationSettings.groupNotifications}
+                    onChange={() =>
+                      void updateNotificationField({
+                        groupNotifications:
+                          !notificationSettings.groupNotifications,
+                      })
+                    }
                     label="Group notifications"
                   />
                 </div>
@@ -978,8 +1741,13 @@ export function ChatSettingsPanel({
                     </p>
                   </div>
                   <SquareCheckbox
-                    checked={onlyMentioned}
-                    onChange={() => setOnlyMentioned((prev) => !prev)}
+                    checked={notificationSettings.onlyWhenMentioned}
+                    onChange={() =>
+                      void updateNotificationField({
+                        onlyWhenMentioned:
+                          !notificationSettings.onlyWhenMentioned,
+                      })
+                    }
                     label="Only when mentioned"
                   />
                 </div>
@@ -996,12 +1764,17 @@ export function ChatSettingsPanel({
                       Call notifications
                     </p>
                     <p className="text-xs text-[var(--chat-text-muted)]">
-                      Ring for incoming calls
+                      Ring and alert for incoming calls
                     </p>
                   </div>
                   <SquareCheckbox
-                    checked={callNotifs}
-                    onChange={() => setCallNotifs((prev) => !prev)}
+                    checked={notificationSettings.callNotifications}
+                    onChange={() =>
+                      void updateNotificationField({
+                        callNotifications:
+                          !notificationSettings.callNotifications,
+                      })
+                    }
                     label="Call notifications"
                   />
                 </div>
@@ -1012,17 +1785,28 @@ export function ChatSettingsPanel({
                   </span>
                   <SelectPill
                     ariaLabel="Ringtone"
-                    value={ringtone}
-                    options={["Sunrise", "Horizon", "Classic", "Echo"]}
-                    onChange={setRingtone}
+                    value={notificationSettings.ringtone}
+                    options={RINGTONE_OPTIONS}
+                    onChange={(val) => {
+                      const nextTone = val as RingtoneOption;
+                      previewRingtone(nextTone);
+                      void updateNotificationField({ ringtone: nextTone });
+                    }}
                   />
                 </div>
               </div>
 
               <div className="space-y-4 pt-1">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
-                  QUIET HOURS
-                </p>
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
+                    QUIET HOURS
+                  </p>
+                  {isWithinQuietHours(notificationSettings) && (
+                    <span className="rounded-full bg-[var(--chat-accent-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--chat-accent)]">
+                      Active now
+                    </span>
+                  )}
+                </div>
 
                 <div className="flex items-center justify-between gap-4">
                   <div>
@@ -1034,8 +1818,12 @@ export function ChatSettingsPanel({
                     </p>
                   </div>
                   <SquareCheckbox
-                    checked={quietHours}
-                    onChange={() => setQuietHours((prev) => !prev)}
+                    checked={notificationSettings.quietHours}
+                    onChange={() =>
+                      void updateNotificationField({
+                        quietHours: !notificationSettings.quietHours,
+                      })
+                    }
                     label="Do not disturb at night"
                   />
                 </div>
@@ -1048,16 +1836,28 @@ export function ChatSettingsPanel({
             <div className="space-y-6">
               <div>
                 <h2 className="text-2xl font-extrabold tracking-tight text-[var(--chat-text)]">
-                  Chats
+                  {chatStrings.chatsTitle}
                 </h2>
                 <p className="mt-1 text-xs text-[var(--chat-text-muted)]">
-                  Wallpaper, media and chat history.
+                  {chatStrings.chatsSubtitle}
                 </p>
               </div>
 
+              {(chatsNotice || chatsError) && (
+                <p
+                  className={`rounded-xl px-3 py-2 text-xs font-medium ${
+                    chatsError
+                      ? "border border-red-400/30 bg-red-500/10 text-red-500"
+                      : "border border-emerald-400/30 bg-emerald-500/10 text-emerald-600"
+                  }`}
+                >
+                  {chatsError || chatsNotice}
+                </p>
+              )}
+
               <div className="space-y-4">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
-                  DISPLAY
+                  {chatStrings.displayHeader}
                 </p>
 
                 <button
@@ -1067,7 +1867,7 @@ export function ChatSettingsPanel({
                 >
                   <div>
                     <p className="text-sm font-bold text-[var(--chat-text)]">
-                      Chat wallpaper
+                      {chatStrings.chatWallpaper}
                     </p>
                     <p className="text-xs text-[var(--chat-text-muted)]">
                       {currentTheme.name}
@@ -1079,98 +1879,156 @@ export function ChatSettingsPanel({
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <p className="text-sm font-bold text-[var(--chat-text)]">
-                      Enter key sends
+                      {chatStrings.enterKeySends}
                     </p>
                     <p className="text-xs text-[var(--chat-text-muted)]">
-                      Press Enter to send a message
+                      {chatStrings.enterKeySendsSub}
                     </p>
                   </div>
                   <SquareCheckbox
-                    checked={enterKeySends}
-                    onChange={onToggleEnterKeySends}
-                    label="Enter key sends"
+                    checked={chatSettings.enterKeySends}
+                    onChange={() =>
+                      void updateChatField({
+                        enterKeySends: !chatSettings.enterKeySends,
+                      })
+                    }
+                    label={chatStrings.enterKeySends}
                   />
                 </div>
               </div>
 
               <div className="space-y-4 pt-1">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
-                  MEDIA
+                  {chatStrings.mediaHeader}
                 </p>
 
                 <div className="flex items-center justify-between gap-4">
                   <span className="text-sm font-bold text-[var(--chat-text)]">
-                    Auto-download photos
+                    {chatStrings.autoDownloadPhotos}
                   </span>
                   <SelectPill
                     ariaLabel="Auto-download photos"
-                    value={autoDownloadPhotos}
-                    options={["Wi-Fi only", "Always", "Never"]}
-                    onChange={setAutoDownloadPhotos}
+                    value={chatSettings.autoDownloadPhotos}
+                    options={AUTO_DOWNLOAD_OPTIONS}
+                    onChange={(val) =>
+                      void updateChatField({
+                        autoDownloadPhotos: val as AutoDownloadOption,
+                      })
+                    }
                   />
                 </div>
 
                 <div className="flex items-center justify-between gap-4">
                   <span className="text-sm font-bold text-[var(--chat-text)]">
-                    Auto-download videos
+                    {chatStrings.autoDownloadVideos}
                   </span>
                   <SelectPill
                     ariaLabel="Auto-download videos"
-                    value={autoDownloadVideos}
-                    options={["Wi-Fi only", "Always", "Never"]}
-                    onChange={setAutoDownloadVideos}
+                    value={chatSettings.autoDownloadVideos}
+                    options={AUTO_DOWNLOAD_OPTIONS}
+                    onChange={(val) =>
+                      void updateChatField({
+                        autoDownloadVideos: val as AutoDownloadOption,
+                      })
+                    }
                   />
                 </div>
               </div>
 
               <div className="space-y-4 pt-1">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
-                  HISTORY
+                  {chatStrings.historyHeader}
                 </p>
 
                 <button
                   type="button"
-                  onClick={handleExportBackup}
-                  className="flex w-full items-center justify-between gap-4 text-left transition hover:opacity-85"
+                  disabled={backingUpChats}
+                  onClick={() => void handleExportBackup()}
+                  className="flex w-full items-center justify-between gap-4 text-left transition hover:opacity-85 disabled:opacity-50"
                 >
                   <div>
                     <p className="text-sm font-bold text-[var(--chat-text)]">
-                      Back up chats
+                      {backingUpChats
+                        ? "Backing up chats..."
+                        : chatStrings.backupChats}
                     </p>
                     <p className="text-xs text-[var(--chat-text-muted)]">
-                      {backupNotice ?? `${threads.length} conversations ready to export`}
+                      {backupNotice ??
+                        `${threads.length} conversations ready to export`}
                     </p>
                   </div>
                   <ChevronRight />
                 </button>
 
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-bold text-[var(--chat-text)]">
-                      Keep chats archived
-                    </p>
-                    <p className="text-xs text-[var(--chat-text-muted)]">
-                      Archived chats stay archived on new messages
-                    </p>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-bold text-[var(--chat-text)]">
+                        {chatStrings.keepChatsArchived}
+                      </p>
+                      <p className="text-xs text-[var(--chat-text-muted)]">
+                        {chatStrings.keepChatsArchivedSub}
+                      </p>
+                    </div>
+                    <SquareCheckbox
+                      checked={chatSettings.keepChatsArchived}
+                      onChange={() =>
+                        void updateChatField({
+                          keepChatsArchived: !chatSettings.keepChatsArchived,
+                        })
+                      }
+                      label={chatStrings.keepChatsArchived}
+                    />
                   </div>
-                  <SquareCheckbox
-                    checked={keepArchived}
-                    onChange={() => setKeepArchived((prev) => !prev)}
-                    label="Keep chats archived"
-                  />
+                  {archivedCount > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--chat-border)] bg-[var(--chat-surface-muted)] px-3 py-2">
+                      <span className="text-xs font-medium text-[var(--chat-text-muted)]">
+                        {archivedCount} archived{" "}
+                        {archivedCount === 1 ? "chat" : "chats"}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={onOpenArchivedChats}
+                          className="rounded-lg bg-[var(--chat-panel-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+                        >
+                          View
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUnarchiveAllChats();
+                            setChatsNotice("All chats unarchived ✓");
+                          }}
+                          className="rounded-lg bg-[var(--chat-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--chat-accent)] transition hover:opacity-90"
+                        >
+                          Unarchive all
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between gap-4">
                   <span className="text-sm font-bold text-[var(--chat-text)]">
-                    Language
+                    {chatStrings.languageLabel}
                   </span>
                   <SelectPill
                     ariaLabel="Language"
-                    value={language}
-                    options={["English", "Hindi", "Bengali", "Spanish"]}
-                    onChange={setLanguage}
+                    value={chatSettings.language}
+                    options={LANGUAGE_OPTIONS}
+                    onChange={(val) =>
+                      void updateChatField({
+                        language: val as AppLanguageOption,
+                      })
+                    }
                   />
                 </div>
+                {savingChats && (
+                  <p className="text-[11px] text-[var(--chat-text-muted)]">
+                    Saving...
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -1186,6 +2044,18 @@ export function ChatSettingsPanel({
                   Make Hiee! look the way you like.
                 </p>
               </div>
+
+              {(appearanceNotice || appearanceError) && (
+                <p
+                  className={`rounded-xl px-3 py-2 text-xs font-medium ${
+                    appearanceError
+                      ? "border border-red-400/30 bg-red-500/10 text-red-500"
+                      : "border border-emerald-400/30 bg-emerald-500/10 text-emerald-600"
+                  }`}
+                >
+                  {appearanceError || appearanceNotice}
+                </p>
+              )}
 
               {/* Theme Banner matching appearance.png */}
               <button
@@ -1222,6 +2092,57 @@ export function ChatSettingsPanel({
                 <ChevronRight />
               </button>
 
+              {/* Live Chat Bubble Preview */}
+              <div
+                style={{ background: currentTheme.vars["--chat-bg"] }}
+                className="space-y-2 rounded-2xl border border-[var(--chat-border)] p-3.5"
+              >
+                <div
+                  style={{
+                    background: currentTheme.vars["--chat-bubble-them-bg"],
+                    color: currentTheme.vars["--chat-bubble-them-text"],
+                  }}
+                  className={`w-fit max-w-[85%] shadow-xs ${
+                    chatTextSize === "Large"
+                      ? "text-base"
+                      : chatTextSize === "Medium"
+                        ? "text-[15px]"
+                        : "text-sm"
+                  } ${
+                    bubbleStyle === "Compact"
+                      ? "rounded-xl rounded-bl-[5px] px-3 py-1.5"
+                      : bubbleStyle === "Pill"
+                        ? "rounded-[26px] rounded-bl-[6px] px-4 py-2"
+                        : "rounded-[20px] rounded-bl-[6px] px-3.5 py-2"
+                  }`}
+                >
+                  Hey! How does this bubble look?
+                </div>
+                <div
+                  style={{
+                    background: currentTheme.vars["--chat-bubble-me-bg"],
+                    color: currentTheme.vars["--chat-bubble-me-text"],
+                  }}
+                  className={`ml-auto w-fit max-w-[85%] shadow-xs ${
+                    appearanceSettings.largeEmoji
+                      ? "text-3xl leading-tight"
+                      : chatTextSize === "Large"
+                        ? "text-base"
+                        : chatTextSize === "Medium"
+                          ? "text-[15px]"
+                          : "text-sm"
+                  } ${
+                    bubbleStyle === "Compact"
+                      ? "rounded-xl rounded-br-[5px] px-3 py-1.5"
+                      : bubbleStyle === "Pill"
+                        ? "rounded-[26px] rounded-br-[6px] px-4 py-2"
+                        : "rounded-[20px] rounded-br-[6px] px-3.5 py-2"
+                  }`}
+                >
+                  🔥
+                </div>
+              </div>
+
               <div className="space-y-4">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
                   CHAT LOOK
@@ -1234,8 +2155,12 @@ export function ChatSettingsPanel({
                   <SelectPill
                     ariaLabel="Text size"
                     value={chatTextSize}
-                    options={["Small", "Medium", "Large"]}
-                    onChange={(v) => onChangeChatTextSize(v as ChatTextSize)}
+                    options={TEXT_SIZE_OPTIONS}
+                    onChange={(v) => {
+                      const nextSize = v as ChatTextSize;
+                      onChangeChatTextSize(nextSize);
+                      void updateAppearanceField({ textSize: nextSize });
+                    }}
                   />
                 </div>
 
@@ -1246,8 +2171,12 @@ export function ChatSettingsPanel({
                   <SelectPill
                     ariaLabel="Bubble style"
                     value={bubbleStyle}
-                    options={["Rounded", "Compact", "Pill"]}
-                    onChange={(v) => onChangeBubbleStyle(v as ChatBubbleStyle)}
+                    options={BUBBLE_STYLE_OPTIONS}
+                    onChange={(v) => {
+                      const nextStyle = v as ChatBubbleStyle;
+                      onChangeBubbleStyle(nextStyle);
+                      void updateAppearanceField({ bubbleStyle: nextStyle });
+                    }}
                   />
                 </div>
 
@@ -1261,8 +2190,12 @@ export function ChatSettingsPanel({
                     </p>
                   </div>
                   <SquareCheckbox
-                    checked={largeEmoji}
-                    onChange={() => setLargeEmoji((prev) => !prev)}
+                    checked={appearanceSettings.largeEmoji}
+                    onChange={() =>
+                      void updateAppearanceField({
+                        largeEmoji: !appearanceSettings.largeEmoji,
+                      })
+                    }
                     label="Large emoji"
                   />
                 </div>
@@ -1283,8 +2216,12 @@ export function ChatSettingsPanel({
                     </p>
                   </div>
                   <SquareCheckbox
-                    checked={reduceMotion}
-                    onChange={() => setReduceMotion((prev) => !prev)}
+                    checked={appearanceSettings.reduceMotion}
+                    onChange={() =>
+                      void updateAppearanceField({
+                        reduceMotion: !appearanceSettings.reduceMotion,
+                      })
+                    }
                     label="Reduce motion"
                   />
                 </div>
@@ -1299,11 +2236,20 @@ export function ChatSettingsPanel({
                     </p>
                   </div>
                   <SquareCheckbox
-                    checked={showLinkPreviews}
-                    onChange={() => setShowLinkPreviews((prev) => !prev)}
+                    checked={appearanceSettings.showLinkPreviews}
+                    onChange={() =>
+                      void updateAppearanceField({
+                        showLinkPreviews: !appearanceSettings.showLinkPreviews,
+                      })
+                    }
                     label="Show link previews"
                   />
                 </div>
+                {savingAppearance && (
+                  <p className="text-[11px] text-[var(--chat-text-muted)]">
+                    Saving...
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -1316,7 +2262,14 @@ export function ChatSettingsPanel({
                   Help
                 </h2>
                 <p className="mt-1 text-xs text-[var(--chat-text-muted)]">
-                  Find answers or reach our team.
+                  Find answers or reach our team at{" "}
+                  <a
+                    href={`mailto:${SUPPORT_EMAIL}`}
+                    className="font-semibold text-[var(--chat-accent)] underline underline-offset-2"
+                  >
+                    {SUPPORT_EMAIL}
+                  </a>
+                  .
                 </p>
               </div>
 
@@ -1331,35 +2284,71 @@ export function ChatSettingsPanel({
 
               {/* Article Rows */}
               <div className="space-y-3.5 pt-1">
-                {filteredArticles.map((article) => {
-                  const open = expandedArticle === article.id;
-                  return (
-                    <div key={article.id}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedArticle(open ? null : article.id)
-                        }
-                        className="flex w-full items-center justify-between gap-4 text-left transition hover:opacity-85"
-                      >
-                        <div>
-                          <p className="text-sm font-bold text-[var(--chat-text)]">
-                            {article.title}
-                          </p>
-                          <p className="text-xs text-[var(--chat-text-muted)]">
-                            {article.subtitle}
-                          </p>
-                        </div>
-                        <ChevronRight />
-                      </button>
-                      {open && (
-                        <p className="mt-2 rounded-2xl bg-[var(--chat-surface)] px-4 py-3 text-xs leading-relaxed text-[var(--chat-text-muted)]">
-                          {article.detail}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
+                {filteredArticles.length === 0 ? (
+                  <div className="rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] p-4 text-center">
+                    <p className="text-xs font-medium text-[var(--chat-text-muted)]">
+                      No help articles matched &ldquo;{helpQuery.trim()}&rdquo;.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSupportSubject(helpQuery.trim().slice(0, 100));
+                        setSupportFormOpen(true);
+                      }}
+                      className="mt-2.5 rounded-full bg-[var(--chat-accent)] px-4 py-1.5 text-xs font-semibold text-white transition hover:opacity-90"
+                    >
+                      Ask Support
+                    </button>
+                  </div>
+                ) : (
+                  filteredArticles.map((article) => {
+                    const open = expandedArticle === article.id;
+                    return (
+                      <div key={article.id}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedArticle(open ? null : article.id)
+                          }
+                          className="flex w-full items-center justify-between gap-4 text-left transition hover:opacity-85"
+                        >
+                          <div>
+                            <p className="text-sm font-bold text-[var(--chat-text)]">
+                              {article.title}
+                            </p>
+                            <p className="text-xs text-[var(--chat-text-muted)]">
+                              {article.subtitle}
+                            </p>
+                          </div>
+                          <span
+                            className={`transition-transform duration-150 ${
+                              open ? "rotate-90" : ""
+                            }`}
+                          >
+                            <ChevronRight />
+                          </span>
+                        </button>
+                        {open && (
+                          <div className="mt-2 space-y-2 rounded-2xl bg-[var(--chat-surface)] px-4 py-3 text-xs leading-relaxed text-[var(--chat-text-muted)]">
+                            <p>{article.detail}</p>
+                            {article.id === "report-problem" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSupportCategory("Bug report");
+                                  setSupportFormOpen(true);
+                                }}
+                                className="rounded-lg bg-[var(--chat-accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--chat-accent)] transition hover:opacity-90"
+                              >
+                                Report a problem to {SUPPORT_EMAIL}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
               </div>
 
               {/* ABOUT */}
@@ -1376,18 +2365,74 @@ export function ChatSettingsPanel({
                   <span className="text-sm font-bold text-[var(--chat-text)]">
                     Terms and privacy policy
                   </span>
-                  <ChevronRight />
+                  <span
+                    className={`transition-transform duration-150 ${
+                      showTerms ? "rotate-90" : ""
+                    }`}
+                  >
+                    <ChevronRight />
+                  </span>
                 </button>
 
                 {showTerms && (
-                  <div className="rounded-2xl bg-[var(--chat-surface)] px-4 py-3 text-xs leading-relaxed text-[var(--chat-text-muted)]">
-                    Hiee! uses verified email OTP authentication and private
-                    peer-to-peer WebRTC calls. Your User ID:{" "}
-                    <code className="font-mono font-semibold text-[var(--chat-text)]">
-                      {user.id}
-                    </code>
+                  <div className="space-y-2 rounded-2xl bg-[var(--chat-surface)] px-4 py-3 text-xs leading-relaxed text-[var(--chat-text-muted)]">
+                    <p>
+                      Hiee! secures accounts with verified email OTP / password
+                      authentication and uses private peer-to-peer WebRTC media
+                      for live audio &amp; video calls. You can export your chat
+                      backups or permanently delete your account anytime in
+                      Settings.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span>
+                        User ID:{" "}
+                        <code className="font-mono font-semibold text-[var(--chat-text)]">
+                          {user.id}
+                        </code>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await navigator.clipboard
+                            .writeText(user.id)
+                            .catch(() => {});
+                          setCopiedUserId(true);
+                          setTimeout(() => setCopiedUserId(false), 2000);
+                        }}
+                        className="rounded-lg border border-[var(--chat-border)] bg-[var(--chat-panel-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+                      >
+                        {copiedUserId ? "Copied ✓" : "Copy ID"}
+                      </button>
+                    </div>
                   </div>
                 )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[var(--chat-text)]">
+                      Support Email
+                    </p>
+                    <a
+                      href={`mailto:${SUPPORT_EMAIL}`}
+                      className="truncate text-xs font-medium text-[var(--chat-accent)] underline underline-offset-2"
+                    >
+                      {SUPPORT_EMAIL}
+                    </a>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard
+                        .writeText(SUPPORT_EMAIL)
+                        .catch(() => {});
+                      setCopiedEmail(true);
+                      setTimeout(() => setCopiedEmail(false), 2000);
+                    }}
+                    className="shrink-0 rounded-xl border border-[var(--chat-border)] bg-[var(--chat-panel-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+                  >
+                    {copiedEmail ? "Copied ✓" : "Copy email"}
+                  </button>
+                </div>
               </div>
 
               {/* Still stuck? Olive Card */}
@@ -1399,33 +2444,126 @@ export function ChatSettingsPanel({
               >
                 <p className="text-xs font-bold">Still stuck?</p>
                 <p className="mt-1 text-xs opacity-80">
-                  Our team answers within a day.
+                  Write directly to{" "}
+                  <a
+                    href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`Hiee! Support (${user.id})`)}`}
+                    className="font-semibold underline underline-offset-2"
+                  >
+                    {SUPPORT_EMAIL}
+                  </a>{" "}
+                  — our team answers within a day.
                 </p>
-                <div className="mt-3 flex flex-wrap items-center gap-3">
+
+                <div className="mt-3 flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={async () => {
-                      await navigator.clipboard
-                        .writeText(`User ID: ${user.id} (${user.email})`)
-                        .catch(() => { });
-                      setSupportNotice(
-                        `Copied your User ID (${user.id}) for support!`
-                      );
+                    onClick={() => {
+                      setSupportError(null);
+                      setSupportFormOpen((prev) => !prev);
                     }}
                     className="rounded-full bg-[var(--chat-pill-bg)] px-5 py-2 text-xs font-bold text-[var(--chat-pill-text)] transition hover:opacity-90"
                   >
-                    Contact support
+                    {supportFormOpen ? "Close form" : "Contact support"}
                   </button>
-                  {supportNotice && (
-                    <span className="text-xs font-semibold">
-                      {supportNotice}
-                    </span>
-                  )}
+                  <a
+                    href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`Hiee! Support — ${user.name}`)}&body=${encodeURIComponent(`User ID: ${user.id}\nEmail: ${user.email}\n\nDescribe your issue:\n`)}`}
+                    className="rounded-full border border-current/25 px-4 py-2 text-xs font-semibold transition hover:bg-black/5"
+                  >
+                    Open mail app
+                  </a>
                 </div>
+
+                {supportNotice && (
+                  <p className="mt-3 rounded-xl bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    {supportNotice}
+                  </p>
+                )}
+
+                {supportFormOpen && (
+                  <form
+                    onSubmit={handleSubmitSupport}
+                    className="mt-4 space-y-3 rounded-2xl border border-black/10 bg-[var(--chat-panel-bg)] p-4 text-[var(--chat-text)]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[var(--chat-text)]">
+                        Category
+                      </span>
+                      <SelectPill
+                        ariaLabel="Support category"
+                        value={supportCategory}
+                        options={[...SUPPORT_CATEGORIES]}
+                        onChange={(val) =>
+                          setSupportCategory(
+                            val as (typeof SUPPORT_CATEGORIES)[number]
+                          )
+                        }
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
+                        Subject
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        minLength={3}
+                        maxLength={120}
+                        value={supportSubject}
+                        onChange={(e) => setSupportSubject(e.target.value)}
+                        placeholder="Short summary of your issue"
+                        className="w-full rounded-xl border border-[var(--chat-border)] bg-[var(--chat-input-bg)] px-3 py-2 text-xs text-[var(--chat-text)] outline-none placeholder:text-[var(--chat-text-faint)] focus:border-[var(--chat-accent)]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
+                        Message
+                      </label>
+                      <textarea
+                        required
+                        rows={4}
+                        minLength={10}
+                        maxLength={2000}
+                        value={supportMessage}
+                        onChange={(e) => setSupportMessage(e.target.value)}
+                        placeholder={`Tell us what happened (sent directly to ${SUPPORT_EMAIL})...`}
+                        className="w-full resize-none rounded-xl border border-[var(--chat-border)] bg-[var(--chat-input-bg)] px-3 py-2 text-xs text-[var(--chat-text)] outline-none placeholder:text-[var(--chat-text-faint)] focus:border-[var(--chat-accent)]"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs font-medium text-[var(--chat-text-muted)]">
+                        Include User ID &amp; device info
+                      </span>
+                      <SquareCheckbox
+                        checked={includeDiagnostics}
+                        onChange={() => setIncludeDiagnostics((prev) => !prev)}
+                        label="Include User ID and device info"
+                      />
+                    </div>
+
+                    {supportError && (
+                      <p className="rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-500">
+                        {supportError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={sendingSupport}
+                      className="w-full rounded-xl bg-[var(--chat-accent)] px-4 py-2.5 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-50"
+                    >
+                      {sendingSupport
+                        ? "Sending..."
+                        : `Send to ${SUPPORT_EMAIL}`}
+                    </button>
+                  </form>
+                )}
               </div>
 
               <p className="text-xs text-[var(--chat-text-muted)]">
-                Version 1.0
+                Version 1.0 · {SUPPORT_EMAIL}
               </p>
             </div>
           )}

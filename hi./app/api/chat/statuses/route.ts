@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { handleAuthRouteError } from "@/lib/auth/http";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getSessionPayload } from "@/lib/auth/session";
+import { parsePrivacySettings } from "@/lib/chat/privacy";
 import { emitToUser } from "@/lib/chat/realtime";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -14,18 +15,24 @@ function formatStatusTimeLabel(date: Date): string {
   });
 }
 
-function serializeStatus(row: {
-  id: string;
-  userId: string;
-  kind: string;
-  text: string | null;
-  caption: string | null;
-  mediaUrl: string | null;
-  bgStyle: string;
-  fontClass: string | null;
-  audience: string;
-  createdAt: Date;
-}) {
+function serializeStatus(
+  row: {
+    id: string;
+    userId: string;
+    kind: string;
+    text: string | null;
+    caption: string | null;
+    mediaUrl: string | null;
+    bgStyle: string;
+    fontClass: string | null;
+    audience: string;
+    viewerIds: string[];
+    createdAt: Date;
+  },
+  viewerUserId: string
+) {
+  const isOwner = row.userId === viewerUserId;
+  const nonSelfViewers = row.viewerIds.filter((id) => id !== row.userId);
   return {
     id: row.id,
     userId: row.userId,
@@ -39,6 +46,8 @@ function serializeStatus(row: {
     audience: row.audience,
     createdAt: row.createdAt.getTime(),
     timeLabel: formatStatusTimeLabel(row.createdAt),
+    viewedByMe: isOwner ? true : row.viewerIds.includes(viewerUserId),
+    ...(isOwner ? { viewCount: nonSelfViewers.length } : {}),
   };
 }
 
@@ -67,7 +76,17 @@ export async function GET() {
 
     const currentUserId = session.sub;
     const peerIds = await getPeerUserIds(currentUserId);
-    const allUserIds = [currentUserId, ...peerIds];
+    const peerUsers =
+      peerIds.length > 0
+        ? await prisma.user.findMany({
+            where: { id: { in: peerIds } },
+            select: { id: true, privacySettings: true },
+          })
+        : [];
+    const allowedPeerIds = peerUsers
+      .filter((u) => parsePrivacySettings(u.privacySettings).statusVis !== "Nobody")
+      .map((u) => u.id);
+    const allUserIds = [currentUserId, ...allowedPeerIds];
 
     const rows = await prisma.statusUpdate.findMany({
       where: {
@@ -79,11 +98,13 @@ export async function GET() {
     });
 
     const myStatuses = [];
-    const peerStatuses: Record<string, ReturnType<typeof serializeStatus>[]> =
-      {};
+    const peerStatuses: Record<
+      string,
+      ReturnType<typeof serializeStatus>[]
+    > = {};
 
     for (const row of rows) {
-      const serialized = serializeStatus(row);
+      const serialized = serializeStatus(row, currentUserId);
       if (row.userId === currentUserId) {
         myStatuses.push(serialized);
       } else {
@@ -168,6 +189,7 @@ export async function POST(request: Request) {
           bgStyle,
           fontClass,
           audience,
+          viewerIds: [],
           expiresAt: new Date(Date.now() + DAY_MS),
         },
       }),
@@ -177,7 +199,12 @@ export async function POST(request: Request) {
       }),
     ]);
 
-    const status = serializeStatus(created);
+    const ownerStatus = serializeStatus(created, currentUserId);
+    const peerBroadcastStatus = {
+      ...ownerStatus,
+      viewedByMe: false,
+    };
+    delete peerBroadcastStatus.viewCount;
 
     after(async () => {
       const peerIds = await getPeerUserIds(currentUserId);
@@ -185,13 +212,90 @@ export async function POST(request: Request) {
         peerIds.map((peerId) =>
           emitToUser(peerId, "chat:status-updated", {
             userId: currentUserId,
-            status,
+            status: peerBroadcastStatus,
           })
         )
       );
     });
 
-    return NextResponse.json({ status }, { status: 201 });
+    return NextResponse.json({ status: ownerStatus }, { status: 201 });
+  } catch (err) {
+    return handleAuthRouteError(err);
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const [session, rawBody] = await Promise.all([
+      getSessionPayload(),
+      request.json().catch(() => null),
+    ]);
+    if (!session) {
+      throw new AuthFlowError("Authentication required.", 401);
+    }
+
+    const currentUserId = session.sub;
+    const body = rawBody as {
+      statusId?: unknown;
+      statusIds?: unknown;
+    } | null;
+
+    const idSet = new Set<string>();
+    if (typeof body?.statusId === "string" && body.statusId.trim()) {
+      idSet.add(body.statusId.trim());
+    }
+    if (Array.isArray(body?.statusIds)) {
+      for (const rawId of body.statusIds) {
+        if (typeof rawId === "string" && rawId.trim()) {
+          idSet.add(rawId.trim());
+        }
+      }
+    }
+
+    const targetIds = Array.from(idSet);
+    if (targetIds.length === 0) {
+      return NextResponse.json({ ok: true, markedIds: [] });
+    }
+
+    const unviewed = await prisma.statusUpdate.findMany({
+      where: {
+        id: { in: targetIds },
+        userId: { not: currentUserId },
+        expiresAt: { gt: new Date() },
+        NOT: { viewerIds: { has: currentUserId } },
+      },
+      select: { id: true, userId: true },
+    });
+
+    if (unviewed.length === 0) {
+      return NextResponse.json({ ok: true, markedIds: [] });
+    }
+
+    await prisma.statusUpdate.updateMany({
+      where: {
+        id: { in: unviewed.map((r) => r.id) },
+        NOT: { viewerIds: { has: currentUserId } },
+      },
+      data: {
+        viewerIds: { push: currentUserId },
+      },
+    });
+
+    const authorIds = Array.from(new Set(unviewed.map((r) => r.userId)));
+    const markedIds = unviewed.map((r) => r.id);
+
+    after(async () => {
+      await Promise.all(
+        authorIds.map((authorId) =>
+          emitToUser(authorId, "chat:status-updated", {
+            viewerId: currentUserId,
+            viewedStatusIds: markedIds,
+          })
+        )
+      );
+    });
+
+    return NextResponse.json({ ok: true, markedIds });
   } catch (err) {
     return handleAuthRouteError(err);
   }

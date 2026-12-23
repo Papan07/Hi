@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { AuthUser } from "@/components/auth-portal";
 import {
   AddStatusDesktop,
@@ -14,7 +14,12 @@ interface ChatStatusPanelProps {
   user: AuthUser;
   myNote: string;
   threads: SerializedThread[];
-  refreshSignal?: number;
+  myStatuses: PostedStatusItem[];
+  peerStatuses: Record<string, PostedStatusItem[]>;
+  onStatusCreated: (status: PostedStatusItem) => void;
+  onStatusDeleted: (statusId: string) => void;
+  onMarkStatusViewed: (peerUserId: string, statusId: string) => void;
+  onRefreshStatuses: () => void;
   mobileAddStep: "gallery" | "text" | "camera" | null;
   onSetMobileAddStep: (step: "gallery" | "text" | "camera" | null) => void;
   onEditMyStatus: () => void;
@@ -44,7 +49,12 @@ export function ChatStatusPanel({
   user,
   myNote,
   threads,
-  refreshSignal = 0,
+  myStatuses,
+  peerStatuses,
+  onStatusCreated,
+  onStatusDeleted,
+  onMarkStatusViewed,
+  onRefreshStatuses,
   mobileAddStep,
   onSetMobileAddStep,
   onUpdateMyStatusQuick,
@@ -54,11 +64,24 @@ export function ChatStatusPanel({
   onSetShowMobileViewer,
 }: ChatStatusPanelProps) {
   const directThreads = threads.filter((t) => !t.isSelf);
-
-  const [selectedKey, setSelectedKey] = useState<string>(
-    () => directThreads[0]?.id ?? "self"
+  const isClient = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
   );
-  const [viewedIds, setViewedIds] = useState<Set<string>>(() => new Set());
+
+  function formatLocalStatusTime(createdAt: number, fallback: string): string {
+    if (!isClient || !createdAt || createdAt <= 0) return fallback;
+    const d = new Date(createdAt);
+    if (Number.isNaN(d.getTime())) return fallback;
+    return d.toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+
+  const [selectedKey, setSelectedKey] = useState<string>("self");
+  const [hasActivatedPeerViewer, setHasActivatedPeerViewer] = useState(false);
   const [slideIndex, setSlideIndex] = useState(0);
   const [replyText, setReplyText] = useState("");
   const [sendingReply, setSendingReply] = useState(false);
@@ -67,97 +90,95 @@ export function ChatStatusPanel({
 
   const [isAddingDesktop, setIsAddingDesktop] = useState(false);
 
-  const [myStatuses, setMyStatuses] = useState<PostedStatusItem[]>([]);
-  const [peerStatuses, setPeerStatuses] = useState<
-    Record<string, PostedStatusItem[]>
-  >({});
-
   useEffect(() => {
-    let active = true;
-    fetch("/api/chat/statuses", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: {
-            myStatuses?: PostedStatusItem[];
-            peerStatuses?: Record<string, PostedStatusItem[]>;
-          } | null
-        ) => {
-          if (!active || !data) return;
-          if (Array.isArray(data.myStatuses)) {
-            setMyStatuses(data.myStatuses);
-          }
-          if (data.peerStatuses && typeof data.peerStatuses === "object") {
-            setPeerStatuses(data.peerStatuses);
-          }
-        }
-      )
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
-  }, [refreshSignal]);
+    onRefreshStatuses();
+  }, [onRefreshStatuses]);
 
   const selectedThread =
     selectedKey === "self"
       ? null
-      : directThreads.find((t) => t.id === selectedKey) ??
-      directThreads[0] ??
-      null;
+      : directThreads.find((t) => t.id === selectedKey) ?? null;
 
   const isViewingSelf = !selectedThread;
 
-  // Sort peers with active 24h status updates first
-  const sortedDirectThreads = [...directThreads].sort((a, b) => {
-    const aHas = (peerStatuses[a.peerId]?.length ?? 0) > 0 ? 1 : 0;
-    const bHas = (peerStatuses[b.peerId]?.length ?? 0) > 0 ? 1 : 0;
-    return bHas - aHas;
-  });
+  // Separate contacts into:
+  // 1. Recent Updates: active 24h status with at least 1 unseen slide
+  // 2. Viewed: active 24h status where all slides have been seen
+  // 3. Contacts without active 24h status updates
+  const recentThreads = directThreads
+    .filter((t) => {
+      const items = peerStatuses[t.peerId] ?? [];
+      return items.length > 0 && items.some((s) => !s.viewedByMe);
+    })
+    .sort((a, b) => {
+      const aLatest = peerStatuses[a.peerId]?.[0]?.createdAt ?? 0;
+      const bLatest = peerStatuses[b.peerId]?.[0]?.createdAt ?? 0;
+      return bLatest - aLatest;
+    });
 
-  const recentThreads = sortedDirectThreads.filter((t) => !viewedIds.has(t.id));
-  const viewedThreads = sortedDirectThreads.filter((t) => viewedIds.has(t.id));
+  const viewedThreads = directThreads
+    .filter((t) => {
+      const items = peerStatuses[t.peerId] ?? [];
+      return items.length > 0 && items.every((s) => s.viewedByMe);
+    })
+    .sort((a, b) => {
+      const aLatest = peerStatuses[a.peerId]?.[0]?.createdAt ?? 0;
+      const bLatest = peerStatuses[b.peerId]?.[0]?.createdAt ?? 0;
+      return bLatest - aLatest;
+    });
 
-  // Build slides for the active status viewer
+  const idleThreads = directThreads.filter(
+    (t) => (peerStatuses[t.peerId]?.length ?? 0) === 0
+  );
+
+  // Build chronological slides (oldest -> newest) for viewer
+  const orderedMyStatuses = [...myStatuses].sort(
+    (a, b) => a.createdAt - b.createdAt
+  );
   const selfSlides: PostedStatusItem[] =
-    myStatuses.length > 0
-      ? myStatuses
+    orderedMyStatuses.length > 0
+      ? orderedMyStatuses
       : [
-        {
-          id: "self-note",
-          kind: "text",
-          text: myNote || "Available to chat ✨",
-          bgStyle: STORY_GRADIENTS[0],
-          audience: "My contacts",
-          createdAt: 0,
-          timeLabel: "Active status",
-        },
-      ];
+          {
+            id: "self-note",
+            kind: "text",
+            text: myNote || "Available to chat ✨",
+            bgStyle: STORY_GRADIENTS[0],
+            audience: "My contacts",
+            createdAt: 0,
+            timeLabel: "Active status",
+            viewedByMe: true,
+          },
+        ];
 
   const peerRealSlides = selectedThread
-    ? peerStatuses[selectedThread.peerId] ?? []
+    ? [...(peerStatuses[selectedThread.peerId] ?? [])].sort(
+        (a, b) => a.createdAt - b.createdAt
+      )
     : [];
 
   const peerSlides: PostedStatusItem[] = selectedThread
     ? peerRealSlides.length > 0
       ? peerRealSlides
       : [
-        {
-          id: `${selectedThread.id}-note`,
-          kind: "text",
-          text:
-            selectedThread.noteText ||
-            `${selectedThread.name} is active on Hiee! ✨`,
-          bgStyle: getStoryGradient(selectedThread.id),
-          audience: "My contacts",
-          createdAt: 0,
-          timeLabel: selectedThread.lastMessageTime || "Recently",
-        },
-      ]
+          {
+            id: `${selectedThread.id}-note`,
+            kind: "text",
+            text:
+              selectedThread.noteText ||
+              `${selectedThread.name} hasn't posted a status yet.`,
+            bgStyle: getStoryGradient(selectedThread.id),
+            audience: "My contacts",
+            createdAt: 0,
+            timeLabel: selectedThread.lastMessageTime || "Recently",
+            viewedByMe: true,
+          },
+        ]
     : selfSlides;
 
   const slides = isViewingSelf ? selfSlides : peerSlides;
-  const activeSlide = slides[slideIndex % slides.length] ?? slides[0];
+  const safeSlideIdx = Math.min(slideIndex, Math.max(0, slides.length - 1));
+  const activeSlide = slides[safeSlideIdx] ?? slides[0];
   const viewerName = isViewingSelf ? "My status" : selectedThread.name;
   const viewerInitials = isViewingSelf
     ? user.name.slice(0, 2).toUpperCase()
@@ -165,27 +186,76 @@ export function ChatStatusPanel({
   const viewerAvatarBg = isViewingSelf
     ? "from-[#D6E0EF] via-[#E4E9E6] to-[#EAECC9]"
     : selectedThread.avatarBg;
-  const viewerTime = activeSlide?.timeLabel || "Recently";
+  const viewerTime = activeSlide
+    ? formatLocalStatusTime(activeSlide.createdAt, activeSlide.timeLabel)
+    : "Recently";
   const storyBg = activeSlide?.bgStyle || STORY_GRADIENTS[0];
 
+  // Mark the currently displayed real peer status slide as seen
+  useEffect(() => {
+    if (isViewingSelf || !selectedThread || !activeSlide) return;
+    if (activeSlide.id.endsWith("-note") || activeSlide.viewedByMe) return;
+    const viewerIsOpen = showMobileViewer || hasActivatedPeerViewer;
+    if (!viewerIsOpen) return;
+
+    onMarkStatusViewed(selectedThread.peerId, activeSlide.id);
+  }, [
+    activeSlide,
+    hasActivatedPeerViewer,
+    isViewingSelf,
+    onMarkStatusViewed,
+    selectedThread,
+    showMobileViewer,
+  ]);
+
   function handleSelectStatus(threadId: string) {
-    if (selectedKey !== "self" && selectedKey !== threadId) {
-      setViewedIds((prev) => {
-        const next = new Set(prev);
-        next.add(selectedKey);
-        return next;
-      });
-    }
     setIsAddingDesktop(false);
     setSelectedKey(threadId);
-    setSlideIndex(0);
+    if (threadId === "self") {
+      setHasActivatedPeerViewer(false);
+      setSlideIndex(0);
+    } else {
+      setHasActivatedPeerViewer(true);
+      const t = directThreads.find((item) => item.id === threadId);
+      const ordered = t
+        ? [...(peerStatuses[t.peerId] ?? [])].sort(
+            (a, b) => a.createdAt - b.createdAt
+          )
+        : [];
+      const firstUnseen = ordered.findIndex((s) => !s.viewedByMe);
+      setSlideIndex(firstUnseen >= 0 ? firstUnseen : 0);
+    }
     setReplyText("");
     setReplyNotice(null);
     onSetShowMobileViewer(true);
   }
 
+  function handleAdvanceSlide(delta: 1 | -1) {
+    if (slides.length <= 1) {
+      if (delta === 1 && showMobileViewer) {
+        onSetShowMobileViewer(false);
+      }
+      return;
+    }
+    const nextIdx = safeSlideIdx + delta;
+    if (nextIdx < 0) {
+      setSlideIndex(0);
+      return;
+    }
+    if (nextIdx >= slides.length) {
+      if (showMobileViewer) {
+        onSetShowMobileViewer(false);
+      } else {
+        setSlideIndex(0);
+      }
+      return;
+    }
+    setSlideIndex(nextIdx);
+  }
+
   function handleOpenAddStatus() {
     setSelectedKey("self");
+    setHasActivatedPeerViewer(false);
     setIsAddingDesktop(true);
     onSetMobileAddStep("gallery");
   }
@@ -215,11 +285,12 @@ export function ChatStatusPanel({
     }
 
     const saved = data.status;
-    setMyStatuses((prev) => [saved, ...prev]);
+    onStatusCreated(saved);
     const noteSummary =
       saved.caption?.trim() || saved.text?.trim() || "Shared a status update";
     await onUpdateMyStatusQuick(noteSummary.slice(0, 60));
     setSelectedKey("self");
+    setHasActivatedPeerViewer(false);
     setSlideIndex(0);
     setIsAddingDesktop(false);
     onSetMobileAddStep(null);
@@ -234,7 +305,7 @@ export function ChatStatusPanel({
         { method: "DELETE" }
       );
       if (res.ok) {
-        setMyStatuses((prev) => prev.filter((s) => s.id !== statusId));
+        onStatusDeleted(statusId);
         setSlideIndex(0);
       }
     } finally {
@@ -272,12 +343,15 @@ export function ChatStatusPanel({
     }
   }
 
+  const latestMyStatus = myStatuses[0] ?? null;
+
   return (
     <>
       {/* Middle Column: Status List Card */}
       <section
-        className={`relative flex h-full w-full shrink-0 flex-col overflow-hidden bg-[var(--chat-bg)] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:w-[240px] md:rounded-[26px] md:bg-[var(--chat-panel-bg,var(--chat-bg))] lg:w-[270px] xl:w-[300px] ${showMobileViewer ? "hidden md:flex" : "flex"
-          }`}
+        className={`relative flex h-full w-full shrink-0 flex-col overflow-hidden bg-[var(--chat-bg)] shadow-[0_12px_32px_rgba(35,34,52,0.06)] md:w-[240px] md:rounded-[26px] md:bg-[var(--chat-panel-bg,var(--chat-bg))] lg:w-[270px] xl:w-[300px] ${
+          showMobileViewer ? "hidden md:flex" : "flex"
+        }`}
       >
         {/* Header: "Status" + mobile top-right camera button */}
         <div className="flex items-center justify-between px-5 pt-4 pb-3.5 md:pt-5 md:pb-3">
@@ -317,7 +391,13 @@ export function ChatStatusPanel({
               }`}
             >
               <div className="flex min-w-0 flex-1 items-center gap-3.5 md:gap-3">
-                <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#D6E0EF] via-[#E4E9E6] to-[#EAECC9] text-sm font-bold text-[#232234] md:h-11 md:w-11 md:text-xs">
+                <div
+                  className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#D6E0EF] via-[#E4E9E6] to-[#EAECC9] text-sm font-bold text-[#232234] md:h-11 md:w-11 md:text-xs ${
+                    myStatuses.length > 0
+                      ? "ring-[2.5px] ring-[#25D366] ring-offset-2 ring-offset-[var(--chat-panel-bg,#FFFFFF)]"
+                      : ""
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => {
@@ -379,8 +459,8 @@ export function ChatStatusPanel({
                   <p className="truncate text-xs text-[var(--chat-text-muted)]">
                     {isAddingDesktop
                       ? "Adding a new update"
-                      : myStatuses.length > 0
-                        ? `${myStatuses.length} update${myStatuses.length > 1 ? "s" : ""} · ${myStatuses[0].timeLabel}`
+                      : latestMyStatus
+                        ? `${myStatuses.length} update${myStatuses.length > 1 ? "s" : ""} · ${formatLocalStatusTime(latestMyStatus.createdAt, latestMyStatus.timeLabel)}`
                         : myNote || "Tap to add a status update"}
                   </p>
                 </button>
@@ -398,7 +478,7 @@ export function ChatStatusPanel({
             </div>
           </div>
 
-          {/* Scrollable Recent Updates & Viewed Sections */}
+          {/* Scrollable Recent Updates, Viewed & Contacts */}
           <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-28 md:pb-4">
             <div>
               <p className="px-1 pb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
@@ -409,11 +489,68 @@ export function ChatStatusPanel({
                 <p className="px-1 py-2 text-xs text-[var(--chat-text-muted)]">
                   {directThreads.length === 0
                     ? "Start chatting with someone in People to see their status updates."
-                    : "All recent updates viewed."}
+                    : viewedThreads.length > 0
+                      ? "All updates viewed."
+                      : "No recent status updates yet."}
                 </p>
               ) : (
                 <div className="space-y-1.5 md:space-y-2">
                   {recentThreads.map((t) => {
+                    const isSelected = !isAddingDesktop && selectedKey === t.id;
+                    const peerItems = peerStatuses[t.peerId] ?? [];
+                    const latestPeer = peerItems[0];
+                    const unseenCount = peerItems.filter(
+                      (s) => !s.viewedByMe
+                    ).length;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => handleSelectStatus(t.id)}
+                        className={`flex w-full items-center gap-3.5 rounded-2xl px-2 py-2.5 text-left transition md:gap-3 md:px-3 ${
+                          isSelected
+                            ? "md:bg-[var(--chat-surface-strong)]"
+                            : "bg-transparent hover:bg-[var(--chat-surface)]/55 md:bg-[var(--chat-surface)]/55 md:hover:bg-[var(--chat-surface)]"
+                        }`}
+                      >
+                        <div
+                          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-sm font-bold text-[#232234] ring-[2.5px] ring-[#25D366] ring-offset-2 ring-offset-[var(--chat-panel-bg,#FFFFFF)] md:h-10 md:w-10 md:text-xs`}
+                        >
+                          <AvatarContent
+                            avatarUrl={t.avatarUrl}
+                            name={t.name}
+                            initials={t.initials}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="truncate text-[15px] font-bold text-[var(--chat-text)] md:text-sm">
+                              {t.name}
+                            </p>
+                            {unseenCount > 0 && (
+                              <span className="h-2 w-2 shrink-0 rounded-full bg-[#25D366]" />
+                            )}
+                          </div>
+                          <p className="truncate text-xs text-[var(--chat-text-muted)]">
+                            {latestPeer
+                              ? `${peerItems.length} update${peerItems.length > 1 ? "s" : ""} · ${formatLocalStatusTime(latestPeer.createdAt, latestPeer.timeLabel)}`
+                              : "Recently"}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {viewedThreads.length > 0 && (
+              <div>
+                <p className="px-1 pb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
+                  Viewed Updates
+                </p>
+                <div className="space-y-1.5 md:space-y-2">
+                  {viewedThreads.map((t) => {
                     const isSelected = !isAddingDesktop && selectedKey === t.id;
                     const peerItems = peerStatuses[t.peerId] ?? [];
                     const latestPeer = peerItems[0];
@@ -429,11 +566,7 @@ export function ChatStatusPanel({
                         }`}
                       >
                         <div
-                          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-sm font-bold text-[#232234] ring-[2.5px] ${
-                            peerItems.length > 0
-                              ? "ring-[#36558F]"
-                              : "ring-[#9AA6B8]/60"
-                          } ring-offset-2 ring-offset-[var(--chat-panel-bg,#FFFFFF)] md:h-10 md:w-10 md:text-xs`}
+                          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-sm font-bold text-[#232234] ring-2 ring-[#9AA6B8]/65 ring-offset-2 ring-offset-[var(--chat-panel-bg,#FFFFFF)] md:h-10 md:w-10 md:text-xs`}
                         >
                           <AvatarContent
                             avatarUrl={t.avatarUrl}
@@ -447,39 +580,38 @@ export function ChatStatusPanel({
                           </p>
                           <p className="truncate text-xs text-[var(--chat-text-muted)]">
                             {latestPeer
-                              ? `${peerItems.length} update${peerItems.length > 1 ? "s" : ""} · ${latestPeer.timeLabel}`
-                              : t.lastMessageTime || "Recently"}
+                              ? `Viewed · ${formatLocalStatusTime(latestPeer.createdAt, latestPeer.timeLabel)}`
+                              : "Viewed"}
                           </p>
                         </div>
                       </button>
                     );
                   })}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
-            {viewedThreads.length > 0 && (
+            {idleThreads.length > 0 && (
               <div>
-                <p className="px-1 pb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
-                  Viewed
+                <p className="px-1 pb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-faint)]">
+                  Contacts
                 </p>
-                <div className="space-y-1.5 md:space-y-2">
-                  {viewedThreads.map((t) => {
+                <div className="space-y-1 md:space-y-1.5">
+                  {idleThreads.map((t) => {
                     const isSelected = !isAddingDesktop && selectedKey === t.id;
-                    const peerItems = peerStatuses[t.peerId] ?? [];
                     return (
                       <button
                         key={t.id}
                         type="button"
                         onClick={() => handleSelectStatus(t.id)}
-                        className={`flex w-full items-center gap-3.5 rounded-2xl px-2 py-2.5 text-left transition md:gap-3 md:px-3 ${
+                        className={`flex w-full items-center gap-3.5 rounded-2xl px-2 py-2 text-left opacity-80 transition md:gap-3 md:px-3 ${
                           isSelected
                             ? "md:bg-[var(--chat-surface-strong)]"
-                            : "bg-transparent hover:bg-[var(--chat-surface)]/55 md:bg-[var(--chat-surface)]/55 md:hover:bg-[var(--chat-surface)]"
+                            : "hover:bg-[var(--chat-surface)]/45"
                         }`}
                       >
                         <div
-                          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-sm font-bold text-[#232234] ring-2 ring-[#9AA6B8] ring-offset-2 ring-offset-[var(--chat-panel-bg,#FFFFFF)] md:h-10 md:w-10 md:text-xs`}
+                          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${t.avatarBg} text-sm font-bold text-[#232234] md:h-9 md:w-9 md:text-xs`}
                         >
                           <AvatarContent
                             avatarUrl={t.avatarUrl}
@@ -488,13 +620,11 @@ export function ChatStatusPanel({
                           />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-[15px] font-bold text-[var(--chat-text)] md:text-sm">
+                          <p className="truncate text-sm font-semibold text-[var(--chat-text)]">
                             {t.name}
                           </p>
-                          <p className="truncate text-xs text-[var(--chat-text-muted)]">
-                            {peerItems[0]?.timeLabel ||
-                              t.lastMessageTime ||
-                              "Viewed"}
+                          <p className="truncate text-xs text-[var(--chat-text-faint)]">
+                            No status updates
                           </p>
                         </div>
                       </button>
@@ -565,19 +695,22 @@ export function ChatStatusPanel({
           style={{
             background: activeSlide?.kind === "text" ? storyBg : "#15151E",
           }}
-          className={`relative flex h-full flex-1 flex-col justify-between overflow-hidden p-4 text-white shadow-[0_14px_36px_rgba(35,34,52,0.14)] sm:p-6 md:rounded-[26px] ${showMobileViewer ? "flex" : "hidden md:flex"
-            }`}
+          className={`relative flex h-full flex-1 flex-col justify-between overflow-hidden p-4 text-white shadow-[0_14px_36px_rgba(35,34,52,0.14)] sm:p-6 md:rounded-[26px] ${
+            showMobileViewer ? "flex" : "hidden md:flex"
+          }`}
         >
           {activeSlide?.kind === "image" && activeSlide.mediaUrl && (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={activeSlide.mediaUrl}
               alt={activeSlide.caption || "Status media"}
-              className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+              onClick={() => handleAdvanceSlide(1)}
+              className="absolute inset-0 h-full w-full cursor-pointer object-contain"
             />
           )}
           {activeSlide?.kind === "video" && activeSlide.mediaUrl && (
             <video
+              key={activeSlide.id}
               src={activeSlide.mediaUrl}
               autoPlay
               loop
@@ -588,7 +721,7 @@ export function ChatStatusPanel({
           )}
 
           {/* Top Progress Segments + Contact Info */}
-          <div className="relative z-10">
+          <div className="relative z-20">
             <div className="flex gap-1.5">
               {slides.map((_, idx) => (
                 <button
@@ -600,9 +733,7 @@ export function ChatStatusPanel({
                 >
                   <span
                     className={`block h-full rounded-full transition-all duration-300 ${
-                      idx <= slideIndex % slides.length
-                        ? "w-full bg-white"
-                        : "w-0 bg-white"
+                      idx <= safeSlideIdx ? "w-full bg-white" : "w-0 bg-white"
                     }`}
                   />
                 </button>
@@ -638,11 +769,37 @@ export function ChatStatusPanel({
                   </p>
                   <p className="truncate text-xs text-white/80">
                     {viewerTime}
+                    {isViewingSelf &&
+                    activeSlide &&
+                    activeSlide.id !== "self-note"
+                      ? ` · 👁 ${activeSlide.viewCount ?? 0} view${(activeSlide.viewCount ?? 0) === 1 ? "" : "s"}`
+                      : ""}
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
+                {slides.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleAdvanceSlide(-1)}
+                      aria-label="Previous status"
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-xs font-bold text-white hover:bg-white/25"
+                    >
+                      ‹
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAdvanceSlide(1)}
+                      aria-label="Next status"
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-xs font-bold text-white hover:bg-white/25"
+                    >
+                      ›
+                    </button>
+                  </div>
+                )}
+
                 {isViewingSelf &&
                   activeSlide &&
                   activeSlide.id !== "self-note" && (
@@ -680,9 +837,7 @@ export function ChatStatusPanel({
           {/* Center Status Message (for text slides) */}
           {activeSlide?.kind === "text" && (
             <div
-              onClick={() =>
-                setSlideIndex((prev) => (prev + 1) % Math.max(1, slides.length))
-              }
+              onClick={() => handleAdvanceSlide(1)}
               className="relative z-10 my-auto flex cursor-pointer items-center justify-center px-4 py-8 text-center sm:px-12"
             >
               <p
@@ -696,7 +851,7 @@ export function ChatStatusPanel({
           )}
 
           {/* Bottom Caption + White Reply Pill */}
-          <div className="relative z-10">
+          <div className="relative z-20">
             {activeSlide?.kind !== "text" && activeSlide?.caption && (
               <p className="mb-3 text-center text-sm font-semibold text-white drop-shadow">
                 {activeSlide.caption}

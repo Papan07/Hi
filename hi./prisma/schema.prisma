@@ -20,8 +20,12 @@ model User {
   name            String
   phoneNumber     String    @map("phone_number")
   passwordHash    String?   @map("password_hash")
-  statusNote      String?   @map("status_note")
-  emailVerifiedAt DateTime? @map("email_verified_at")
+  statusNote           String?   @map("status_note")
+  privacySettings      Json?     @map("privacy_settings")
+  notificationSettings Json?     @map("notification_settings")
+  chatSettings         Json?     @map("chat_settings")
+  appearanceSettings   Json?     @map("appearance_settings")
+  emailVerifiedAt      DateTime? @map("email_verified_at")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
@@ -146,6 +150,7 @@ model StatusUpdate {
   bgStyle   String   @map("bg_style")
   fontClass String?  @map("font_class")
   audience  String   @default("My contacts")
+  viewerIds String[] @default([]) @map("viewer_ids")
   expiresAt DateTime @map("expires_at")
   createdAt DateTime @default(now()) @map("created_at")
 

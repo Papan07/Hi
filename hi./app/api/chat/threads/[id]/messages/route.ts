@@ -10,9 +10,13 @@ import {
 } from "@/lib/chat/server";
 import { emitToUser } from "@/lib/chat/realtime";
 import { sendPushToUser } from "@/lib/chat/push-server";
+import {
+  isWithinQuietHours,
+  parseNotificationSettings,
+} from "@/lib/chat/notifications";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -21,7 +25,9 @@ export async function GET(
       throw new AuthFlowError("Authentication required.", 401);
     }
 
-    const data = await getConversationMessages(id, session.sub);
+    const skipRead =
+      new URL(request.url).searchParams.get("skipRead") === "1";
+    const data = await getConversationMessages(id, session.sub, skipRead);
     return NextResponse.json(data);
   } catch (err) {
     return handleAuthRouteError(err);
@@ -182,12 +188,24 @@ export async function POST(
             conversationId,
             message: peerPayload,
           }),
-          sendPushToUser(peerId, {
-            kind: "message",
-            title: created.sender.name,
-            body: peerPayload.text,
-            conversationId,
-          })
+          (async () => {
+            const peerRow = await prisma.user.findUnique({
+              where: { id: peerId },
+              select: { notificationSettings: true },
+            });
+            const notif = parseNotificationSettings(
+              peerRow?.notificationSettings
+            );
+            if (!notif.messageNotifications || isWithinQuietHours(notif)) {
+              return;
+            }
+            await sendPushToUser(peerId, {
+              kind: "message",
+              title: created.sender.name,
+              body: notif.showMessagePreview ? peerPayload.text : "New message",
+              conversationId,
+            });
+          })()
         );
       }
       await Promise.all(broadcasts);

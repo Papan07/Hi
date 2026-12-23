@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getAvatarGradient, getInitials } from "@/lib/chat/avatar";
 import { resolveAvatarUrls } from "@/lib/chat/avatar-server";
+import { parsePrivacySettings } from "@/lib/chat/privacy";
 import { emitToUser, isUserOnline } from "@/lib/chat/realtime";
 
 export { getAvatarGradient, getInitials };
@@ -289,6 +290,7 @@ async function fetchUserConversations(currentUserId: string) {
           username: true,
           email: true,
           statusNote: true,
+          privacySettings: true,
         },
       },
       userB: {
@@ -298,6 +300,7 @@ async function fetchUserConversations(currentUserId: string) {
           username: true,
           email: true,
           statusNote: true,
+          privacySettings: true,
         },
       },
       messages: {
@@ -377,13 +380,17 @@ export async function listUserConversationsWithSelfAvatar(
     const isSelf = conv.userAId === conv.userBId;
     const peer =
       conv.userAId === currentUserId ? conv.userB : conv.userA;
+    const peerPrivacy = isSelf ? null : parsePrivacySettings(peer.privacySettings);
+    const hidePeerPhoto = peerPrivacy?.photoVis === "Nobody";
+    const hidePeerAbout = peerPrivacy?.aboutVis === "Nobody";
+    const hidePeerOnline = peerPrivacy?.lastSeenVis === "Nobody";
     const lastMsg = conv.messages[0];
 
     return {
       id: conv.id,
       peerId: peer.id,
       isSelf,
-      online: isSelf ? true : isUserOnline(peer.id),
+      online: isSelf ? true : hidePeerOnline ? false : isUserOnline(peer.id),
       name: isSelf ? "Saved Messages" : peer.name,
       handle: isSelf
         ? "personal space"
@@ -394,10 +401,10 @@ export async function listUserConversationsWithSelfAvatar(
       avatarBg: isSelf
         ? "from-[#8B2B58] to-[#5A1C46]"
         : getAvatarGradient(peer.id),
-      avatarUrl: isSelf ? null : (avatarMap.get(peer.id) ?? null),
+      avatarUrl: isSelf || hidePeerPhoto ? null : (avatarMap.get(peer.id) ?? null),
       verified: true,
       statusText: isSelf ? "your private notes" : "active on Hiee!",
-      noteText: isSelf ? null : peer.statusNote,
+      noteText: isSelf || hidePeerAbout ? null : peer.statusNote,
       unreadCount: unreadMap.get(conv.id) ?? 0,
       pinnedMessageId: conv.pinnedMessageId,
       pinnedText: conv.pinnedMessageId
@@ -503,42 +510,54 @@ export async function getInitialConversationMessages(
 
 export async function getConversationMessages(
   conversationId: string,
-  currentUserId: string
+  currentUserId: string,
+  skipRead = false
 ) {
   await io();
   const conv = await assertConversationMember(conversationId, currentUserId);
 
-  // Mark incoming unread messages as read when opening/polling the thread.
   const now = new Date();
-  const [marked] = await Promise.all([
-    prisma.message.updateMany({
-      where: {
-        conversationId,
-        senderId: { not: currentUserId },
-        readAt: null,
-      },
-      data: { readAt: now },
-    }),
-    prisma.message.updateMany({
+  if (skipRead) {
+    await prisma.message.updateMany({
       where: {
         conversationId,
         senderId: { not: currentUserId },
         deliveredAt: null,
       },
       data: { deliveredAt: now },
-    }),
-  ]);
-
-  if (marked.count > 0) {
-    const peerId =
-      conv.userAId === currentUserId ? conv.userBId : conv.userAId;
-    if (peerId !== currentUserId) {
-      after(async () => {
-        await emitToUser(peerId, "chat:messages-read", {
+    });
+  } else {
+    // Mark incoming unread messages as read when opening/polling the thread.
+    const [marked] = await Promise.all([
+      prisma.message.updateMany({
+        where: {
           conversationId,
-          readerId: currentUserId,
+          senderId: { not: currentUserId },
+          readAt: null,
+        },
+        data: { readAt: now },
+      }),
+      prisma.message.updateMany({
+        where: {
+          conversationId,
+          senderId: { not: currentUserId },
+          deliveredAt: null,
+        },
+        data: { deliveredAt: now },
+      }),
+    ]);
+
+    if (marked.count > 0) {
+      const peerId =
+        conv.userAId === currentUserId ? conv.userBId : conv.userAId;
+      if (peerId !== currentUserId) {
+        after(async () => {
+          await emitToUser(peerId, "chat:messages-read", {
+            conversationId,
+            readerId: currentUserId,
+          });
         });
-      });
+      }
     }
   }
 

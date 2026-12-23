@@ -21,6 +21,8 @@ export interface PostedStatusItem {
   audience: StatusAudience;
   createdAt: number;
   timeLabel: string;
+  viewedByMe?: boolean;
+  viewCount?: number;
 }
 
 interface NativeGalleryItem {

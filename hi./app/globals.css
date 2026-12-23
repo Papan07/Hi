@@ -629,3 +629,12 @@ body {
     display: none !important;
   }
 }
+
+.hiee-reduce-motion *,
+.hiee-reduce-motion *::before,
+.hiee-reduce-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}

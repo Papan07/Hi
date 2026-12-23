@@ -7,6 +7,10 @@ import { getSessionPayload } from "@/lib/auth/session";
 import { assertConversationMember } from "@/lib/chat/server";
 import { emitToUser } from "@/lib/chat/realtime";
 import { sendPushToUser } from "@/lib/chat/push-server";
+import {
+  isWithinQuietHours,
+  parseNotificationSettings,
+} from "@/lib/chat/notifications";
 
 export async function POST(request: Request) {
   try {
@@ -80,6 +84,15 @@ export async function POST(request: Request) {
     });
 
     after(async () => {
+      const calleeRow = await prisma.user.findUnique({
+        where: { id: calleeId },
+        select: { notificationSettings: true },
+      });
+      const notif = parseNotificationSettings(calleeRow?.notificationSettings);
+      if (!notif.callNotifications || isWithinQuietHours(notif)) {
+        return;
+      }
+
       await sendPushToUser(calleeId, {
         kind: "call",
         title: callerName,
