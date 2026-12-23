@@ -8,23 +8,33 @@ const CHAT_TAGLINES = [
 
 interface AuthIllustrationProps {
   compact?: boolean;
+  signupCompact?: boolean;
   mode?: "login" | "signup" | "reset";
 }
 
-export function AuthIllustration({ compact = false }: AuthIllustrationProps) {
+export function AuthIllustration({
+  compact = false,
+  signupCompact = false,
+}: AuthIllustrationProps) {
   return (
     <div
-      className={`sticky top-0 z-10 flex w-full flex-col items-center justify-center overflow-hidden bg-[#EEF0FB] px-5 pt-20 sm:pt-24 select-none lg:static lg:z-auto lg:min-h-0 lg:px-0 lg:py-4 ${
-        compact ? "pb-10" : "min-h-[100dvh] pb-24 lg:pb-4"
+      className={`sticky top-0 z-10 flex w-full flex-col items-center justify-center overflow-hidden bg-[#EEF0FB] px-5 select-none lg:static lg:z-auto lg:min-h-0 lg:px-0 lg:py-4 ${
+        signupCompact
+          ? "h-full pt-10 pb-2 lg:h-auto lg:pt-4 lg:pb-4"
+          : compact
+            ? "pt-14 pb-7 sm:pt-20 sm:pb-9"
+            : "h-full pt-16 pb-20 sm:pt-20 sm:pb-24 lg:h-auto lg:pb-4"
       }`}
     >
       {/* Center group: illustration + animated tagline */}
       <div className="relative z-10 my-auto flex w-full flex-col items-center">
         <div
           className={`relative flex w-full items-center justify-center ${
-            compact
-              ? "max-w-[230px] sm:max-w-[280px] lg:max-w-[520px] xl:max-w-[560px]"
-              : "max-w-[310px] sm:max-w-[380px] lg:max-w-[520px] xl:max-w-[560px]"
+            signupCompact
+              ? "max-w-[135px] sm:max-w-[190px] lg:max-w-[520px] xl:max-w-[560px]"
+              : compact
+                ? "max-w-[170px] sm:max-w-[230px] lg:max-w-[520px] xl:max-w-[560px]"
+                : "max-w-[300px] sm:max-w-[380px] lg:max-w-[520px] xl:max-w-[560px]"
           }`}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -36,7 +46,11 @@ export function AuthIllustration({ compact = false }: AuthIllustrationProps) {
         </div>
 
         {/* Animated tagline matching the page palette */}
-        <div className="auth-fade-up relative z-10 mt-3 text-center lg:mt-4">
+        <div
+          className={`auth-fade-up relative z-10 text-center lg:mt-4 ${
+            compact ? "mt-1.5 hidden sm:block lg:block" : "mt-3"
+          }`}
+        >
           <h2 className="min-h-[24px] text-sm font-bold tracking-tight text-[#231F54] sm:text-base lg:min-h-[32px] lg:text-xl">
             <TypewriterText
               phrases={CHAT_TAGLINES}

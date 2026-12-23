@@ -54,7 +54,7 @@ function PasswordInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder ?? "••••••••"}
-        className="w-full rounded-xl border border-[#D2D4E8] bg-white px-4 py-3 pr-16 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15"
+        className="w-full rounded-xl border border-[#D2D4E8] bg-white px-3.5 py-2.5 pr-14 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15 sm:px-4 sm:py-3 sm:pr-16"
       />
       <button
         type="button"
@@ -284,17 +284,39 @@ export function AuthPortal({
   return (
     <div
       key={`${mode}-${step}`}
-      className="auth-fade-up mx-auto my-auto flex w-full flex-col justify-center"
+      className={`auth-fade-up mx-auto flex w-full flex-col lg:my-auto lg:justify-center ${
+        mode === "signup" && step === "details"
+          ? "justify-start"
+          : "my-auto justify-center"
+      }`}
     >
       <div>
-        <div className="mb-5 text-left">
-          <div className="mb-3 flex justify-start">
+        <div
+          className={`text-left ${
+            mode === "signup" && step === "details"
+              ? "mb-2.5 sm:mb-4"
+              : "mb-3.5 sm:mb-5"
+          }`}
+        >
+          <div
+            className={`mb-2 justify-start sm:mb-3 ${
+              mode === "signup" && step === "details" ? "hidden lg:flex" : "flex"
+            }`}
+          >
             <BrandLogo size="md" surface="plain" />
           </div>
-          <h1 className="text-[28px] font-extrabold tracking-tight text-[#231F54]">
+          <h1
+            className={`font-extrabold tracking-tight text-[#231F54] ${
+              mode === "signup" && step === "details"
+                ? "text-xl sm:text-2xl lg:text-[28px]"
+                : "text-2xl sm:text-[28px]"
+            }`}
+          >
             {heading}
           </h1>
-          <p className="mt-1.5 text-sm text-[#55587A]">{subheading}</p>
+          <p className="mt-0.5 text-xs text-[#55587A] sm:mt-1.5 sm:text-sm">
+            {subheading}
+          </p>
         </div>
 
         {error && (
@@ -313,57 +335,66 @@ export function AuthPortal({
         )}
 
         {step === "details" ? (
-          <form onSubmit={handleRequestOtp} className="space-y-4">
+          <form
+            onSubmit={handleRequestOtp}
+            className={
+              mode === "signup"
+                ? "space-y-2.5 sm:space-y-3.5"
+                : "space-y-3 sm:space-y-4"
+            }
+          >
             {mode === "signup" ? (
               <>
-                <div>
-                  <label
-                    htmlFor="auth-name"
-                    className="mb-1.5 block text-xs font-semibold text-[#231F54]"
-                  >
-                    Full Name
-                  </label>
-                  <input
-                    id="auth-name"
-                    name="name"
-                    type="text"
-                    required
-                    autoComplete="name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Your name"
-                    className="w-full rounded-xl border border-[#D2D4E8] bg-white px-4 py-3 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15"
-                  />
-                </div>
+                <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-1 lg:gap-3.5">
+                  <div>
+                    <label
+                      htmlFor="auth-name"
+                      className="mb-1 block text-[11px] font-semibold text-[#231F54] sm:text-xs"
+                    >
+                      Full Name
+                    </label>
+                    <input
+                      id="auth-name"
+                      name="name"
+                      type="text"
+                      required
+                      autoComplete="name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Your name"
+                      className="w-full rounded-xl border border-[#D2D4E8] bg-white px-3 py-2 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15 sm:px-4 sm:py-2.5"
+                    />
+                  </div>
 
-                <div>
-                  <label
-                    htmlFor="auth-username"
-                    className="mb-1.5 block text-xs font-semibold text-[#231F54]"
-                  >
-                    Username
-                  </label>
-                  <input
-                    id="auth-username"
-                    name="username"
-                    type="text"
-                    required
-                    autoComplete="username"
-                    value={username}
-                    onChange={(e) =>
-                      setUsername(
-                        e.target.value.replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 24)
-                      )
-                    }
-                    placeholder="papan_07"
-                    className="w-full rounded-xl border border-[#D2D4E8] bg-white px-4 py-3 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15"
-                  />
+                  <div>
+                    <label
+                      htmlFor="auth-username"
+                      className="mb-1 block text-[11px] font-semibold text-[#231F54] sm:text-xs"
+                    >
+                      Username
+                    </label>
+                    <input
+                      id="auth-username"
+                      name="username"
+                      type="text"
+                      required
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) =>
+                        setUsername(
+                          e.target.value.replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 24)
+                        )
+                      }
+                      placeholder="papan_07"
+                      className="w-full rounded-xl border border-[#D2D4E8] bg-white px-3 py-2 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15 sm:px-4 sm:py-2.5"
+                    />
+                  </div>
                 </div>
 
                 <div>
                   <label
                     htmlFor="auth-email"
-                    className="mb-1.5 block text-xs font-semibold text-[#231F54]"
+                    className="mb-1 block text-[11px] font-semibold text-[#231F54] sm:text-xs"
                   >
                     Email
                   </label>
@@ -376,14 +407,14 @@ export function AuthPortal({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="you@example.com"
-                    className="w-full rounded-xl border border-[#D2D4E8] bg-white px-4 py-3 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15"
+                    className="w-full rounded-xl border border-[#D2D4E8] bg-white px-3.5 py-2 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15 sm:px-4 sm:py-2.5"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="auth-number"
-                    className="mb-1.5 block text-xs font-semibold text-[#231F54]"
+                    className="mb-1 block text-[11px] font-semibold text-[#231F54] sm:text-xs"
                   >
                     Phone Number
                   </label>
@@ -396,7 +427,7 @@ export function AuthPortal({
                     value={number}
                     onChange={(e) => setNumber(e.target.value)}
                     placeholder="+91 98765 43210"
-                    className="w-full rounded-xl border border-[#D2D4E8] bg-white px-4 py-3 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15"
+                    className="w-full rounded-xl border border-[#D2D4E8] bg-white px-3.5 py-2 text-sm text-[#231F54] outline-none transition placeholder:text-[#8E90A8] focus:border-[#433E9E] focus:ring-2 focus:ring-[#433E9E]/15 sm:px-4 sm:py-2.5"
                   />
                 </div>
               </>
@@ -445,8 +476,8 @@ export function AuthPortal({
                 />
 
                 {mode === "signup" && (
-                  <div className="mt-2.5 space-y-2 rounded-xl border border-[#E2E4F3] bg-[#F6F7FD] px-3 py-2.5">
-                    <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                  <div className="mt-1.5 space-y-1.5 rounded-xl border border-[#E2E4F3] bg-[#F6F7FD] px-2.5 py-2 sm:mt-2.5 sm:space-y-2 sm:px-3 sm:py-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold sm:text-xs">
                       <span
                         className={
                           password.length === 0
@@ -492,7 +523,7 @@ export function AuthPortal({
                       ))}
                     </div>
 
-                    <ul className="grid grid-cols-1 gap-1 pt-0.5 text-[11px] font-medium sm:grid-cols-2">
+                    <ul className="grid grid-cols-2 gap-x-2 gap-y-0.5 pt-0.5 text-[10px] font-medium sm:gap-1 sm:text-[11px]">
                       {passwordChecks.map((check) => {
                         const stateColor =
                           password.length === 0
@@ -680,7 +711,13 @@ export function AuthPortal({
       </div>
 
       {/* Footer mode switch */}
-      <div className="mt-8 space-y-2.5 text-center text-xs text-[#55587A]">
+      <div
+        className={`text-center text-xs text-[#55587A] ${
+          mode === "signup"
+            ? "mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 sm:mt-6 sm:block sm:space-y-2.5"
+            : "mt-4 space-y-2 sm:mt-8 sm:space-y-2.5"
+        }`}
+      >
         {mode === "login" ? (
           <p>
             Don&apos;t have an account?{" "}

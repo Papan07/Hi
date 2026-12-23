@@ -62,8 +62,8 @@ export function HomeLanding({ signedIn, showIntro = false }: HomeLandingProps) {
         </header>
 
         {/* Fullscreen Hero Section */}
-        <main className="my-auto grid w-full items-center gap-8 py-6 lg:grid-cols-[0.9fr_1.1fr] lg:gap-10 xl:gap-14">
-          <div className="text-center lg:text-left">
+        <main className="my-auto grid w-full items-center gap-8 pt-6 pb-8 lg:grid-cols-[0.9fr_1.1fr] lg:gap-10 lg:py-6 xl:gap-14">
+          <div className="flex min-h-[54dvh] flex-col items-center justify-center pt-6 text-center lg:block lg:min-h-0 lg:pt-0 lg:text-left">
             <h1
               className="auth-fade-up text-3xl leading-[1.08] font-extrabold tracking-tight text-[#2A1F3D] sm:text-5xl lg:text-[58px] xl:text-[64px]"
               style={{ animationDelay: "60ms" }}

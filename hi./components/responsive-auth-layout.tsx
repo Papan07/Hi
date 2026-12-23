@@ -15,9 +15,13 @@ export function ResponsiveAuthLayout({
   initialMode,
   initialUser,
 }: ResponsiveAuthLayoutProps) {
+  const [activeMode, setActiveMode] = useState<"login" | "signup" | "reset">(
+    initialMode
+  );
   const [sheetOpen, setSheetOpen] = useState(
     Boolean(initialUser) || initialMode !== "login"
   );
+  const isMobileSignup = activeMode === "signup";
   const [dragOffset, setDragOffset] = useState(0);
   const touchStartY = useRef<number | null>(null);
   const handleStartY = useRef<number | null>(null);
@@ -93,7 +97,7 @@ export function ResponsiveAuthLayout({
   }
 
   return (
-    <main className="relative flex min-h-screen w-full flex-col bg-[#EEF0FB] lg:items-center lg:justify-center lg:px-8 lg:py-10">
+    <main className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#EEF0FB] lg:h-auto lg:min-h-screen lg:items-center lg:justify-center lg:overflow-visible lg:px-8 lg:py-10">
       {/* Top-Left Corner Brand Logo */}
       <div className="absolute top-3 left-4 z-30 sm:top-5 sm:left-7 lg:top-6 lg:left-8">
         <Link href="/" aria-label="Hiee! Home">
@@ -102,7 +106,7 @@ export function ResponsiveAuthLayout({
       </div>
 
       {/* Centered Wrapper keeping Illustration & Form Card close together */}
-      <div className="relative flex w-full flex-1 flex-col lg:mx-auto lg:w-full lg:max-w-[1320px] lg:flex-none lg:flex-row lg:items-center lg:justify-center lg:gap-8 xl:gap-12">
+      <div className="relative flex min-h-0 w-full flex-1 flex-col lg:mx-auto lg:w-full lg:max-w-[1320px] lg:flex-none lg:flex-row lg:items-center lg:justify-center lg:gap-8 xl:gap-12">
         {/* Left / Mobile Cover Image */}
         <div
           onTouchStart={handleCoverTouchStart}
@@ -112,11 +116,13 @@ export function ResponsiveAuthLayout({
           onPointerMove={handlePointerMoveCover}
           onPointerUp={handlePointerUpCover}
           className={`relative ${sheetOpen
-            ? "sticky top-0 z-10 lg:static lg:z-auto"
-            : "flex-1 lg:flex-none"
+            ? isMobileSignup
+              ? "min-h-[52px] flex-1 overflow-hidden lg:flex-none lg:overflow-visible lg:static lg:z-auto"
+              : "shrink-0 lg:static lg:z-auto"
+            : "h-full flex-1 touch-none lg:h-auto lg:flex-none"
             } lg:w-[58%] lg:max-w-[760px]`}
         >
-          <AuthIllustration compact={sheetOpen} />
+          <AuthIllustration compact={sheetOpen} signupCompact={isMobileSignup && sheetOpen} />
 
           {/* Mobile-only compact Swipe Up Trigger when showing image-only cover */}
           {!sheetOpen && (
@@ -154,11 +160,15 @@ export function ResponsiveAuthLayout({
 
         {/* Right Floating Card (Desktop) / Sliding Bottom-Sheet Form (Mobile & Tablet) */}
         <section
-          className={`relative z-20 flex flex-col rounded-t-[32px] bg-white px-5 pt-4 pb-10 shadow-[0_-14px_40px_rgba(43,38,125,0.14)] ring-1 ring-[#231F54]/8 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] sm:px-10 md:mx-auto md:w-full md:max-w-lg md:rounded-b-[28px] md:mb-6 lg:mx-0 lg:mb-0 lg:flex lg:min-h-[590px] lg:w-[42%] lg:max-w-[450px] lg:translate-y-0 lg:justify-center lg:rounded-[28px] lg:px-10 lg:py-11 lg:opacity-100 lg:shadow-[0_24px_64px_rgba(43,38,125,0.14),0_8px_24px_rgba(67,62,158,0.10)] ${
+          className={`relative z-20 flex min-h-0 flex-col rounded-t-[32px] bg-white px-5 pb-5 shadow-[0_-14px_40px_rgba(43,38,125,0.14)] ring-1 ring-[#231F54]/8 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] sm:px-10 sm:pt-4 sm:pb-8 md:mx-auto md:w-full md:max-w-lg md:rounded-b-[28px] md:mb-6 lg:mx-0 lg:mb-0 lg:flex lg:min-h-[590px] lg:w-[42%] lg:max-w-[450px] lg:translate-y-0 lg:justify-center lg:overflow-visible lg:rounded-[28px] lg:px-10 lg:py-11 lg:opacity-100 lg:shadow-[0_24px_64px_rgba(43,38,125,0.14),0_8px_24px_rgba(67,62,158,0.10)] ${
+            isMobileSignup ? "pt-2.5" : "pt-3"
+          } ${
             sheetOpen
-              ? "-mt-7 flex-1 translate-y-0 opacity-100"
+              ? isMobileSignup
+                ? "mt-auto max-h-[calc(100dvh-56px)] flex-none translate-y-0 overflow-y-auto opacity-100 lg:mt-0 lg:max-h-none"
+                : "-mt-5 flex-1 translate-y-0 overflow-y-auto opacity-100"
               : "pointer-events-none fixed inset-x-0 bottom-0 h-0 translate-y-full overflow-hidden py-0 opacity-0 lg:pointer-events-auto lg:static lg:h-auto lg:overflow-visible"
-          }`}
+            }`}
         >
           {/* Mobile sheet drag handle (swipe down or tap to return to image cover) */}
           <button
@@ -167,12 +177,17 @@ export function ResponsiveAuthLayout({
             onClick={() => setSheetOpen(false)}
             onTouchStart={handleSheetHandleTouchStart}
             onTouchEnd={handleSheetHandleTouchEnd}
-            className="mx-auto mb-5 flex w-20 shrink-0 cursor-pointer justify-center py-1 lg:hidden"
+            className={`mx-auto flex w-20 shrink-0 cursor-pointer justify-center py-1 lg:hidden ${isMobileSignup ? "mb-1.5" : "mb-2.5 sm:mb-4"
+              }`}
           >
             <span className="h-1.5 w-11 rounded-full bg-[#D6D8EC]" />
           </button>
 
-          <AuthPortal initialMode={initialMode} initialUser={initialUser} />
+          <AuthPortal
+            initialMode={initialMode}
+            initialUser={initialUser}
+            onModeChange={(nextMode) => setActiveMode(nextMode)}
+          />
         </section>
       </div>
     </main>
