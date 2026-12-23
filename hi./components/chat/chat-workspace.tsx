@@ -1921,7 +1921,7 @@ export function ChatWorkspace({
               body: JSON.stringify({
                 archivedThreadIds: Array.from(nextArchived),
               }),
-            }).catch(() => {});
+            }).catch(() => { });
           }
         }
 
@@ -3126,7 +3126,7 @@ export function ChatWorkspace({
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ archivedThreadIds: Array.from(nextSet) }),
-    }).catch(() => {});
+    }).catch(() => { });
   }
 
   function toggleArchiveThread(threadId: string) {
@@ -4520,20 +4520,20 @@ export function ChatWorkspace({
             </div>
 
             {/* Always-Visible Full-Width Search Pill */}
-            <div className="relative z-10 px-4 pt-2 pb-3 md:pt-4">
+            <div className="relative z-10 px-2.5 pt-2 pb-3 md:px-3 md:pt-4">
               <input
                 ref={searchInputRef}
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={chatStrings.searchChatsPlaceholder}
-                className="w-full rounded-full bg-[var(--chat-input-bg)] px-5 py-3 text-sm text-[var(--chat-text)] outline-none transition placeholder:text-[var(--chat-text-faint)] focus:ring-2 focus:ring-[var(--chat-accent)]/25"
+                className="w-full rounded-full bg-[var(--chat-input-bg)] px-4 py-3 text-sm text-[var(--chat-text)] outline-none transition placeholder:text-[var(--chat-text-faint)] focus:ring-2 focus:ring-[var(--chat-accent)]/25"
               />
             </div>
 
             {/* Section Header when viewing Calls / Updates */}
             {(navSection === "calls" || navSection === "updates") && (
-              <div className="relative z-10 flex items-center justify-between px-4 pb-2">
+              <div className="relative z-10 flex items-center justify-between px-3 pb-2">
                 <h2 className="text-base font-bold text-[var(--chat-text)]">
                   {navSection === "calls" ? "Voice & Video Calls" : "Status & Notes"}
                 </h2>
@@ -4552,7 +4552,7 @@ export function ChatWorkspace({
 
             {/* Filter Pill Chips */}
             {navSection !== "calls" && navSection !== "updates" && (
-              <div className="relative z-10 flex items-center gap-1.5 overflow-x-auto px-4 pt-0.5 pb-4 sm:gap-2">
+              <div className="relative z-10 flex items-center gap-1.5 overflow-x-auto px-2.5 pt-0.5 pb-3.5 md:px-3">
                 {(
                   [
                     { id: "all", label: `All ${activeThreads.length}` },
@@ -4573,7 +4573,7 @@ export function ChatWorkspace({
                       key={chip.id}
                       type="button"
                       onClick={() => setActiveTab(chip.id)}
-                      className={`shrink-0 rounded-full px-3.5 py-2 text-xs font-semibold transition ${active
+                      className={`shrink-0 rounded-full px-3 py-2 text-xs font-semibold transition ${active
                         ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)] shadow-xs"
                         : "bg-[var(--chat-surface)] text-[var(--chat-text)] hover:bg-[var(--chat-surface-hover)]"
                         }`}
@@ -4586,7 +4586,7 @@ export function ChatWorkspace({
             )}
 
             {/* Scrollable List Body (Chats / Updates / Calls) */}
-            <div className="relative z-10 flex-1 space-y-2 overflow-y-auto px-3.5 pb-24 md:space-y-1.5 md:pb-20">
+            <div className="relative z-10 flex-1 space-y-1.5 overflow-y-auto px-1.5 pb-24 md:space-y-1.5 md:px-2 md:pb-20">
               {navSection === "updates" ? (
                 <div className="space-y-4 p-3">
                   <button
@@ -4802,7 +4802,7 @@ export function ChatWorkspace({
                       }}
                       onTouchCancel={() => clearThreadLongPressTimer()}
                       style={{ WebkitTouchCallout: "none" }}
-                      className={`flex w-full select-none items-center gap-4 rounded-[22px] px-4 py-3.5 text-left transition duration-100 md:gap-3.5 md:rounded-[20px] md:px-3.5 md:py-3 ${isPressing
+                      className={`flex w-full select-none items-center gap-3 rounded-[20px] px-2.5 py-3 text-left transition duration-100 md:gap-3 md:rounded-[18px] md:px-2.5 md:py-2.5 ${isPressing
                         ? "scale-[0.985] bg-[var(--chat-surface-strong)]"
                         : isSelected
                           ? "md:bg-[var(--chat-surface-strong)]"
@@ -7200,11 +7200,10 @@ export function ChatWorkspace({
                 ? { left: threadMenu.x, top: threadMenu.y }
                 : undefined
             }
-            className={`auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg,var(--chat-modal-bg))] p-2 text-[var(--chat-text)] shadow-[0_20px_50px_rgba(0,0,0,0.28)] md:w-[220px] md:rounded-2xl ${
-              threadMenu.x !== undefined && threadMenu.y !== undefined
-                ? "md:fixed"
-                : "md:mx-auto md:mt-24"
-            }`}
+            className={`auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg,var(--chat-modal-bg))] p-2 text-[var(--chat-text)] shadow-[0_20px_50px_rgba(0,0,0,0.28)] md:w-[220px] md:rounded-2xl ${threadMenu.x !== undefined && threadMenu.y !== undefined
+              ? "md:fixed"
+              : "md:mx-auto md:mt-24"
+              }`}
           >
             <div className="border-b border-[var(--chat-border)] px-3 py-2">
               <p className="truncate text-xs font-bold text-[var(--chat-text)]">
