@@ -51,6 +51,19 @@ export async function POST(request: Request) {
       throw new AuthFlowError("Invalid call recipient.", 403);
     }
 
+    const blockRows = await prisma.user.findMany({
+      where: { id: { in: [session.sub, calleeId] } },
+      select: { id: true, blockedUserIds: true },
+    });
+    const callerBlock = blockRows.find((r) => r.id === session.sub);
+    const calleeBlock = blockRows.find((r) => r.id === calleeId);
+    if (
+      callerBlock?.blockedUserIds.includes(calleeId) ||
+      calleeBlock?.blockedUserIds.includes(session.sub)
+    ) {
+      throw new AuthFlowError("Cannot call a blocked contact.", 403);
+    }
+
     const callerName =
       typeof body.caller.name === "string" && body.caller.name.trim()
         ? body.caller.name.trim()

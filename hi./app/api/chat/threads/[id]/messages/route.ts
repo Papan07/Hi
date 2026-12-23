@@ -120,6 +120,30 @@ export async function POST(
 
     const isSelfChat = conv.userAId === conv.userBId;
 
+    if (!isSelfChat) {
+      const targetPeerId =
+        conv.userAId === currentUserId ? conv.userBId : conv.userAId;
+      const blockRows = await prisma.user.findMany({
+        where: { id: { in: [currentUserId, targetPeerId] } },
+        select: { id: true, blockedUserIds: true },
+      });
+      const meBlockRow = blockRows.find((r) => r.id === currentUserId);
+      const peerBlockRow = blockRows.find((r) => r.id === targetPeerId);
+
+      if (meBlockRow?.blockedUserIds.includes(targetPeerId)) {
+        throw new AuthFlowError(
+          "You blocked this contact. Unblock to send messages.",
+          403
+        );
+      }
+      if (peerBlockRow?.blockedUserIds.includes(currentUserId)) {
+        throw new AuthFlowError(
+          "Message cannot be sent because this contact blocked you.",
+          403
+        );
+      }
+    }
+
     const defaultAttachmentBody =
       attachmentType === "audio"
         ? "🎤 Voice message"

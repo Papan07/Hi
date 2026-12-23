@@ -86,7 +86,11 @@ interface ChatInsideMenuProps {
   onToggleMute: () => void;
   onToggleBlock: () => void;
   onSelectTheme: (themeId: string) => void;
-  onReportSubmit: (reason: string) => void;
+  onReportSubmit: (payload: {
+    reason: string;
+    details: string;
+    blockAndClear: boolean;
+  }) => Promise<void> | void;
   onClearChat?: () => void;
   onDeleteChat?: () => void;
   triggerClassName?: string;
@@ -97,6 +101,7 @@ const REPORT_REASONS = [
   "Spam or unwanted messages",
   "Harassment or abuse",
   "Fake account or impersonation",
+  "Scam or fraud",
   "Inappropriate content",
 ] as const;
 
@@ -118,8 +123,11 @@ export function ChatInsideMenu({
 }: ChatInsideMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [modal, setModal] = useState<"theme" | "report" | null>(null);
+  const [modal, setModal] = useState<"theme" | "report" | "block" | null>(null);
   const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
+  const [reportDetails, setReportDetails] = useState("");
+  const [reportBlockAndClear, setReportBlockAndClear] = useState(true);
+  const [submittingReport, setSubmittingReport] = useState(false);
 
   useEffect(() => {
     function handleOutsideClick(event: MouseEvent) {
@@ -327,57 +335,67 @@ export function ChatInsideMenu({
               </>
             )}
 
-            <div className="my-1 border-t border-[var(--chat-border)]" />
+            {!isSelfChat && (
+              <>
+                <div className="my-1 border-t border-[var(--chat-border)]" />
 
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                onToggleBlock();
-              }}
-              className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[#E5484D] transition hover:bg-red-500/15"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                className="h-4 w-4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
-              </svg>
-              <span className="font-semibold">
-                {isBlocked ? "Unblock" : "Block"}
-              </span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    if (isBlocked) {
+                      onToggleBlock();
+                    } else {
+                      setModal("block");
+                    }
+                  }}
+                  className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[#E5484D] transition hover:bg-red-500/15"
+                >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    className="h-4 w-4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+                  </svg>
+                  <span className="font-semibold">
+                    {isBlocked ? "Unblock" : "Block"}
+                  </span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                setModal("report");
-              }}
-              className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[#E5484D] transition hover:bg-red-500/15"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                className="h-4 w-4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
-                <line x1="4" y1="22" x2="4" y2="15" />
-              </svg>
-              <span className="font-semibold">Report</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setReportDetails("");
+                    setReportBlockAndClear(true);
+                    setModal("report");
+                  }}
+                  className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[#E5484D] transition hover:bg-red-500/15"
+                >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    className="h-4 w-4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+                    <line x1="4" y1="22" x2="4" y2="15" />
+                  </svg>
+                  <span className="font-semibold">Report</span>
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -452,32 +470,86 @@ export function ChatInsideMenu({
         )}
 
       {modalPortalNode &&
-        modal === "report" &&
+        modal === "block" &&
         createPortal(
           <div
             onClick={() => setModal(null)}
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
           >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-modal-bg)] p-6 text-[var(--chat-text)] shadow-2xl"
+            >
+              <h2 className="text-lg font-bold text-[var(--chat-text)]">
+                Block {contactName}?
+              </h2>
+              <p className="mt-2 text-xs leading-relaxed text-[var(--chat-text-muted)]">
+                Blocked contacts will no longer be able to call you or send you
+                messages, and they won&apos;t see your profile photo, About, or
+                online status.
+              </p>
+
+              <div className="mt-5 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setModal(null)}
+                  className="rounded-full px-4 py-2 text-xs font-semibold text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleBlock();
+                    setModal(null);
+                  }}
+                  className="rounded-full bg-[#E5484D] px-5 py-2 text-xs font-bold text-white transition hover:opacity-90"
+                >
+                  Block
+                </button>
+              </div>
+            </div>
+          </div>,
+          modalPortalNode
+        )}
+
+      {modalPortalNode &&
+        modal === "report" &&
+        createPortal(
+          <div
+            onClick={() => !submittingReport && setModal(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          >
             <form
               onClick={(e) => e.stopPropagation()}
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                onReportSubmit(reportReason);
-                setModal(null);
+                setSubmittingReport(true);
+                try {
+                  await onReportSubmit({
+                    reason: reportReason,
+                    details: reportDetails.trim(),
+                    blockAndClear: reportBlockAndClear,
+                  });
+                  setModal(null);
+                } finally {
+                  setSubmittingReport(false);
+                }
               }}
               className="auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-modal-bg)] p-6 text-[var(--chat-text)] shadow-2xl"
             >
               <div className="mb-4 flex items-center justify-between">
                 <div>
                   <h2 className="text-lg font-bold text-[var(--chat-text)]">
-                    Report {contactName}
+                    Report {contactName}?
                   </h2>
                   <p className="text-xs text-[var(--chat-text-muted)]">
-                    Select a reason for reporting this conversation
+                    This report helps keep Hiee! safe.
                   </p>
                 </div>
                 <button
                   type="button"
+                  disabled={submittingReport}
                   onClick={() => setModal(null)}
                   className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--chat-surface)] text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)] hover:text-[var(--chat-text)]"
                 >
@@ -489,7 +561,7 @@ export function ChatInsideMenu({
                 {REPORT_REASONS.map((reason) => (
                   <label
                     key={reason}
-                    className={`flex cursor-pointer items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-sm transition ${
+                    className={`flex cursor-pointer items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-xs font-medium transition ${
                       reportReason === reason
                         ? "border-[var(--chat-accent-soft)] bg-[var(--chat-surface-strong)] text-[var(--chat-text)]"
                         : "border-[var(--chat-border)] bg-[var(--chat-surface)] text-[var(--chat-text-muted)]"
@@ -508,9 +580,36 @@ export function ChatInsideMenu({
                 ))}
               </div>
 
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={reportDetails}
+                onChange={(e) => setReportDetails(e.target.value)}
+                placeholder="Optional details..."
+                className="mt-3 w-full resize-none rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-input-bg)] px-3.5 py-2 text-xs text-[var(--chat-text)] outline-none placeholder:text-[var(--chat-text-faint)] focus:border-[var(--chat-accent)]"
+              />
+
+              <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] px-3.5 py-2.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={reportBlockAndClear}
+                  onChange={(e) => setReportBlockAndClear(e.target.checked)}
+                  className="mt-0.5 accent-[#E5484D]"
+                />
+                <span>
+                  <span className="block font-bold text-[var(--chat-text)]">
+                    Block contact and clear chat
+                  </span>
+                  <span className="block text-[11px] text-[var(--chat-text-muted)]">
+                    Hides your DP &amp; About and stops new messages and calls
+                  </span>
+                </span>
+              </label>
+
               <div className="mt-5 flex justify-end gap-2.5">
                 <button
                   type="button"
+                  disabled={submittingReport}
                   onClick={() => setModal(null)}
                   className="rounded-full px-4 py-2 text-xs font-semibold text-[var(--chat-text-muted)] hover:bg-[var(--chat-surface-hover)]"
                 >
@@ -518,9 +617,14 @@ export function ChatInsideMenu({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-full bg-[#D93848] px-5 py-2 text-xs font-bold text-white hover:bg-[#B82837]"
+                  disabled={submittingReport}
+                  className="rounded-full bg-[#E5484D] px-5 py-2 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-50"
                 >
-                  Submit Report
+                  {submittingReport
+                    ? "Submitting..."
+                    : reportBlockAndClear
+                      ? "Report & Block"
+                      : "Report"}
                 </button>
               </div>
             </form>

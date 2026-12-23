@@ -4,6 +4,7 @@ import { handleAuthRouteError } from "@/lib/auth/http";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getCurrentUser } from "@/lib/auth/session";
 import { resolveAvatarUrls } from "@/lib/chat/avatar-server";
+import { parsePrivacySettings } from "@/lib/chat/privacy";
 import { hasSpecificUserSearch } from "@/lib/chat/saved-contacts";
 
 export async function GET(request: Request) {
@@ -56,6 +57,8 @@ export async function GET(request: Request) {
         email: true,
         phoneNumber: true,
         statusNote: true,
+        privacySettings: true,
+        blockedUserIds: true,
       },
     });
 
@@ -86,10 +89,22 @@ export async function GET(request: Request) {
 
     const avatarMap = await resolveAvatarUrls(users.map((u) => u.id));
     return NextResponse.json({
-      users: users.map((u) => ({
-        ...u,
-        avatarUrl: avatarMap.get(u.id) ?? null,
-      })),
+      users: users.map((u) => {
+        const isSelf = u.id === currentUser.id;
+        const blockedByUser = !isSelf && u.blockedUserIds.includes(currentUser.id);
+        const priv = !isSelf ? parsePrivacySettings(u.privacySettings) : null;
+        const hidePhoto = blockedByUser || priv?.photoVis === "Nobody";
+        const hideAbout = blockedByUser || priv?.aboutVis === "Nobody";
+        return {
+          id: u.id,
+          name: u.name,
+          username: u.username,
+          email: u.email,
+          phoneNumber: u.phoneNumber,
+          statusNote: hideAbout ? null : u.statusNote,
+          avatarUrl: hidePhoto ? null : (avatarMap.get(u.id) ?? null),
+        };
+      }),
     });
   } catch (err) {
     return handleAuthRouteError(err);

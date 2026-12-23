@@ -25,6 +25,7 @@ model User {
   notificationSettings Json?     @map("notification_settings")
   chatSettings         Json?     @map("chat_settings")
   appearanceSettings   Json?     @map("appearance_settings")
+  blockedUserIds       String[]  @default([]) @map("blocked_user_ids")
   emailVerifiedAt      DateTime? @map("email_verified_at")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
@@ -36,6 +37,8 @@ model User {
   incomingCalls    PendingCall[]  @relation("PendingCallCallee")
   outgoingCalls    PendingCall[]  @relation("PendingCallCaller")
   statusUpdates    StatusUpdate[]
+  reportsSent      UserReport[]   @relation("UserReportsSent")
+  reportsReceived  UserReport[]   @relation("UserReportsReceived")
 
   @@map("users")
 }
@@ -158,4 +161,22 @@ model StatusUpdate {
 
   @@index([userId, expiresAt])
   @@map("status_updates")
+}
+
+model UserReport {
+  id             String   @id @default(cuid())
+  reporterId     String   @map("reporter_id")
+  reportedUserId String   @map("reported_user_id")
+  conversationId String?  @map("conversation_id")
+  reason         String
+  details        String?
+  blockApplied   Boolean  @default(false) @map("block_applied")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  reporter     User @relation("UserReportsSent", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUser User @relation("UserReportsReceived", fields: [reportedUserId], references: [id], onDelete: Cascade)
+
+  @@index([reporterId, createdAt])
+  @@index([reportedUserId, createdAt])
+  @@map("user_reports")
 }

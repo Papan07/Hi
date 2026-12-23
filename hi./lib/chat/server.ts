@@ -63,6 +63,8 @@ export interface SerializedThread {
   lastMessageTime: string;
   lastMessageCreatedAt?: string | null;
   updatedAt: string;
+  blockedByMe?: boolean;
+  blockedByPeer?: boolean;
 }
 
 export interface ChatDirectoryUser {
@@ -291,6 +293,7 @@ async function fetchUserConversations(currentUserId: string) {
           email: true,
           statusNote: true,
           privacySettings: true,
+          blockedUserIds: true,
         },
       },
       userB: {
@@ -301,6 +304,7 @@ async function fetchUserConversations(currentUserId: string) {
           email: true,
           statusNote: true,
           privacySettings: true,
+          blockedUserIds: true,
         },
       },
       messages: {
@@ -378,12 +382,16 @@ export async function listUserConversationsWithSelfAvatar(
 
   const threads = conversations.map((conv) => {
     const isSelf = conv.userAId === conv.userBId;
+    const me = conv.userAId === currentUserId ? conv.userA : conv.userB;
     const peer =
       conv.userAId === currentUserId ? conv.userB : conv.userA;
+    const blockedByMe = !isSelf && me.blockedUserIds.includes(peer.id);
+    const blockedByPeer = !isSelf && peer.blockedUserIds.includes(currentUserId);
     const peerPrivacy = isSelf ? null : parsePrivacySettings(peer.privacySettings);
-    const hidePeerPhoto = peerPrivacy?.photoVis === "Nobody";
-    const hidePeerAbout = peerPrivacy?.aboutVis === "Nobody";
-    const hidePeerOnline = peerPrivacy?.lastSeenVis === "Nobody";
+    const hidePeerPhoto = blockedByPeer || peerPrivacy?.photoVis === "Nobody";
+    const hidePeerAbout = blockedByPeer || peerPrivacy?.aboutVis === "Nobody";
+    const hidePeerOnline =
+      blockedByPeer || blockedByMe || peerPrivacy?.lastSeenVis === "Nobody";
     const lastMsg = conv.messages[0];
 
     return {
@@ -391,6 +399,8 @@ export async function listUserConversationsWithSelfAvatar(
       peerId: peer.id,
       isSelf,
       online: isSelf ? true : hidePeerOnline ? false : isUserOnline(peer.id),
+      blockedByMe,
+      blockedByPeer,
       name: isSelf ? "Saved Messages" : peer.name,
       handle: isSelf
         ? "personal space"

@@ -75,16 +75,28 @@ export async function GET() {
     }
 
     const currentUserId = session.sub;
-    const peerIds = await getPeerUserIds(currentUserId);
+    const [peerIds, meRow] = await Promise.all([
+      getPeerUserIds(currentUserId),
+      prisma.user.findUnique({
+        where: { id: currentUserId },
+        select: { blockedUserIds: true },
+      }),
+    ]);
+    const myBlockedSet = new Set(meRow?.blockedUserIds ?? []);
     const peerUsers =
       peerIds.length > 0
         ? await prisma.user.findMany({
             where: { id: { in: peerIds } },
-            select: { id: true, privacySettings: true },
+            select: { id: true, privacySettings: true, blockedUserIds: true },
           })
         : [];
     const allowedPeerIds = peerUsers
-      .filter((u) => parsePrivacySettings(u.privacySettings).statusVis !== "Nobody")
+      .filter(
+        (u) =>
+          !myBlockedSet.has(u.id) &&
+          !u.blockedUserIds.includes(currentUserId) &&
+          parsePrivacySettings(u.privacySettings).statusVis !== "Nobody"
+      )
       .map((u) => u.id);
     const allUserIds = [currentUserId, ...allowedPeerIds];
 

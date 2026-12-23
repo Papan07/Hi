@@ -318,7 +318,10 @@ export function ChatWorkspace({
     () => new Set()
   );
   const [blockedThreadIds, setBlockedThreadIds] = useState<Set<string>>(
-    () => new Set()
+    () =>
+      new Set(
+        initialThreads.filter((t) => t.blockedByMe).map((t) => t.id)
+      )
   );
   const [archivedThreadIds, setArchivedThreadIds] = useState<Set<string>>(
     () => new Set()
@@ -1699,10 +1702,85 @@ export function ChatWorkspace({
       if (!response.ok) return;
       const data = (await response.json()) as { threads: SerializedThread[] };
       setThreads(data.threads);
+      setBlockedThreadIds(
+        new Set(data.threads.filter((t) => t.blockedByMe).map((t) => t.id))
+      );
     } catch {
       // Ignore transient background poll errors.
     }
   }, []);
+
+  const handleBlockThread = useCallback(
+    async (threadId: string) => {
+      const target = threads.find((t) => t.id === threadId);
+      if (!target || target.isSelf) return;
+      setBlockedThreadIds((prev) => {
+        const next = new Set(prev);
+        next.add(threadId);
+        return next;
+      });
+      try {
+        const res = await fetch("/api/chat/block", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ targetUserId: target.peerId }),
+        });
+        if (!res.ok) {
+          throw new Error("Could not block contact.");
+        }
+        setChatNotice(
+          `Blocked ${target.name}. They can no longer message, call, or see your DP and About.`
+        );
+        void refreshThreads();
+        void loadStatuses();
+      } catch (err) {
+        setBlockedThreadIds((prev) => {
+          const next = new Set(prev);
+          next.delete(threadId);
+          return next;
+        });
+        setSendError(
+          err instanceof Error ? err.message : "Could not block contact."
+        );
+      }
+    },
+    [threads, refreshThreads, loadStatuses]
+  );
+
+  const handleUnblockThread = useCallback(
+    async (threadId: string) => {
+      const target = threads.find((t) => t.id === threadId);
+      if (!target || target.isSelf) return;
+      setBlockedThreadIds((prev) => {
+        const next = new Set(prev);
+        next.delete(threadId);
+        return next;
+      });
+      try {
+        const res = await fetch("/api/chat/block", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ targetUserId: target.peerId }),
+        });
+        if (!res.ok) {
+          throw new Error("Could not unblock contact.");
+        }
+        setChatNotice(`Unblocked ${target.name}.`);
+        void refreshThreads();
+        void loadStatuses();
+      } catch (err) {
+        setBlockedThreadIds((prev) => {
+          const next = new Set(prev);
+          next.add(threadId);
+          return next;
+        });
+        setSendError(
+          err instanceof Error ? err.message : "Could not unblock contact."
+        );
+      }
+    },
+    [threads, refreshThreads, loadStatuses]
+  );
 
   useEffect(() => {
     const supabase = createSupabaseBrowserClient();
@@ -2071,6 +2149,15 @@ export function ChatWorkspace({
             ),
           }));
         }
+        void loadStatuses();
+      }
+    );
+
+    inboxChannel.on(
+      "broadcast",
+      { event: "chat:block-updated" },
+      () => {
+        void refreshThreads();
         void loadStatuses();
       }
     );
@@ -3430,6 +3517,14 @@ export function ChatWorkspace({
       );
       return;
     }
+    if (blockedThreadIds.has(thread.id) || thread.blockedByPeer) {
+      setSendError(
+        blockedThreadIds.has(thread.id)
+          ? `Unblock ${thread.name} to place a call.`
+          : "Cannot place a call to this contact."
+      );
+      return;
+    }
     appendCallLog({
       peerId: thread.peerId,
       threadId: thread.id,
@@ -3492,7 +3587,10 @@ export function ChatWorkspace({
   const directThreads = activeThreads.filter((t) => !t.isSelf);
   const chatStrings = getChatStrings(chatSettings.language);
   const isThreadPeerOnline = activeThread
-    ? activeThread.isSelf || onlineUserIds.has(activeThread.peerId)
+    ? activeThread.isSelf ||
+      (!blockedThreadIds.has(activeThread.id) &&
+        !activeThread.blockedByPeer &&
+        onlineUserIds.has(activeThread.peerId))
     : false;
   const isThreadPeerTyping = activeThread
     ? Boolean(typingByThread[activeThread.id])
@@ -4185,20 +4283,8 @@ export function ChatWorkspace({
             })
           }
           blockedThreadIds={blockedThreadIds}
-          onBlockThread={(id) =>
-            setBlockedThreadIds((prev) => {
-              const next = new Set(prev);
-              next.add(id);
-              return next;
-            })
-          }
-          onUnblockThread={(id) =>
-            setBlockedThreadIds((prev) => {
-              const next = new Set(prev);
-              next.delete(id);
-              return next;
-            })
-          }
+          onBlockThread={(id) => void handleBlockThread(id)}
+          onUnblockThread={(id) => void handleUnblockThread(id)}
           privacySettings={privacySettings}
           onUpdatePrivacy={handleUpdatePrivacy}
           notificationSettings={notificationSettings}
@@ -4640,7 +4726,10 @@ export function ChatWorkspace({
                   const isSelected = activeThread?.id === thread.id;
                   const isPressing = pressingThreadId === thread.id;
                   const peerOnline =
-                    !thread.isSelf && onlineUserIds.has(thread.peerId);
+                    !thread.isSelf &&
+                    !blockedThreadIds.has(thread.id) &&
+                    !thread.blockedByPeer &&
+                    onlineUserIds.has(thread.peerId);
                   const peerTyping = Boolean(typingByThread[thread.id]);
 
                   return (
@@ -5041,12 +5130,11 @@ export function ChatWorkspace({
                       }}
                       onToggleBlock={() => {
                         const id = activeThread.id;
-                        setBlockedThreadIds((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(id)) next.delete(id);
-                          else next.add(id);
-                          return next;
-                        });
+                        if (blockedThreadIds.has(id)) {
+                          void handleUnblockThread(id);
+                        } else {
+                          void handleBlockThread(id);
+                        }
                       }}
                       onSelectTheme={(themeId) => {
                         setThemeByThread((prev) => ({
@@ -5054,9 +5142,51 @@ export function ChatWorkspace({
                           [activeThread.id]: themeId,
                         }));
                       }}
-                      onReportSubmit={(reason) => {
+                      onReportSubmit={async ({
+                        reason,
+                        details,
+                        blockAndClear,
+                      }) => {
+                        const threadId = activeThread.id;
+                        const targetUserId = activeThread.peerId;
+                        const targetName = activeThread.name;
+                        const res = await fetch("/api/chat/report", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            targetUserId,
+                            conversationId: threadId,
+                            reason,
+                            details,
+                            blockAndClear,
+                          }),
+                        });
+                        if (!res.ok) {
+                          const data = (await res
+                            .json()
+                            .catch(() => ({}))) as { error?: string };
+                          setSendError(
+                            data.error || "Could not submit report."
+                          );
+                          return;
+                        }
+                        if (blockAndClear) {
+                          setBlockedThreadIds((prev) => {
+                            const next = new Set(prev);
+                            next.add(threadId);
+                            return next;
+                          });
+                          setMessagesByThread((prev) => ({
+                            ...prev,
+                            [threadId]: [],
+                          }));
+                        }
+                        void refreshThreads();
+                        void loadStatuses();
                         setChatNotice(
-                          `Reported ${activeThread.name} (${reason}). Thank you for keeping Hiee! safe.`
+                          blockAndClear
+                            ? `Reported & blocked ${targetName}. Chat cleared.`
+                            : `Reported ${targetName} (${reason}). Thank you for keeping Hiee! safe.`
                         );
                       }}
                     />
@@ -6319,13 +6449,7 @@ export function ChatWorkspace({
                       </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          setBlockedThreadIds((prev) => {
-                            const next = new Set(prev);
-                            next.delete(activeThread.id);
-                            return next;
-                          });
-                        }}
+                        onClick={() => void handleUnblockThread(activeThread.id)}
                         className="ml-3 rounded-full bg-[var(--chat-pill-bg)] px-3 py-1 font-bold text-[var(--chat-pill-text)] hover:opacity-90"
                       >
                         Unblock
@@ -7423,13 +7547,7 @@ export function ChatWorkspace({
               })
             }
             blockedThreadIds={blockedThreadIds}
-            onUnblockThread={(id) =>
-              setBlockedThreadIds((prev) => {
-                const next = new Set(prev);
-                next.delete(id);
-                return next;
-              })
-            }
+            onUnblockThread={(id) => void handleUnblockThread(id)}
             bookmarkedCount={bookmarkedMessageIds.size}
             onClose={() => setActiveModal(null)}
           />
