@@ -16,7 +16,7 @@ export function hasSpecificUserSearch(rawQuery: string): boolean {
   const digits = trimmed.replace(/\D/g, "");
   const isPureDigits = /^\+?[\d\s()-]+$/.test(trimmed);
   return (
-    (isPureDigits && digits.length >= 6) ||
+    (isPureDigits && digits.length >= 10) ||
     (!isPureDigits && noAt.length >= 2)
   );
 }
@@ -85,8 +85,8 @@ export async function buildSavedContactRecord(params: {
 
   let matchedUser = params.preMatchedUser ?? null;
 
-  if (!matchedUser && (cleanUsername || cleanDigits.length >= 7)) {
-    const query = cleanUsername || cleanDigits;
+  if (!matchedUser && (cleanUsername || cleanDigits.length >= 10)) {
+    const query = cleanDigits.length >= 10 ? cleanDigits : cleanUsername;
     try {
       const lookupRes = await fetch(
         `/api/chat/users?q=${encodeURIComponent(query)}`
@@ -104,10 +104,11 @@ export async function buildSavedContactRecord(params: {
             ) {
               return true;
             }
-            if (cleanDigits.length >= 7 && u.phoneNumber) {
-              return u.phoneNumber
-                .replace(/\D/g, "")
-                .endsWith(cleanDigits.slice(-10));
+            if (cleanDigits.length >= 10 && u.phoneNumber) {
+              return (
+                u.phoneNumber.replace(/\D/g, "").slice(-10) ===
+                cleanDigits.slice(-10)
+              );
             }
             return false;
           }) ?? null;
@@ -132,4 +133,55 @@ export async function buildSavedContactRecord(params: {
   };
 
   return { ok: true, contact, matchedUser };
+}
+
+export function parseUserToContactFormFields(
+  user: ChatDirectoryUser,
+  countryCodes: readonly string[] = ["+91", "+1", "+44", "+61", "+971", "+65"],
+  fallbackCode = "+91"
+): {
+  firstName: string;
+  lastName: string;
+  username: string;
+  countryCode: string;
+  phoneNumber: string;
+} {
+  const nameParts = user.name.trim().split(/\s+/).filter(Boolean);
+  const firstName = nameParts[0] ?? "";
+  const lastName = nameParts.slice(1).join(" ");
+  const username = user.username ? user.username.replace(/^@+/, "") : "";
+
+  const rawPhone = (user.phoneNumber ?? "").trim();
+  const sortedCodes = [...countryCodes].sort((a, b) => b.length - a.length);
+  let countryCode = fallbackCode;
+  let phoneNumber = rawPhone;
+
+  if (rawPhone) {
+    const matchedCode = sortedCodes.find((code) => rawPhone.startsWith(code));
+    if (matchedCode) {
+      countryCode = matchedCode;
+      phoneNumber = rawPhone.slice(matchedCode.length).trim();
+    } else {
+      const digits = rawPhone.replace(/\D/g, "");
+      const codeMatchByDigits = sortedCodes.find((code) => {
+        const cDigits = code.replace(/\D/g, "");
+        return digits.length > 10 && digits.startsWith(cDigits);
+      });
+      if (codeMatchByDigits) {
+        const cDigits = codeMatchByDigits.replace(/\D/g, "");
+        countryCode = codeMatchByDigits;
+        phoneNumber = digits.slice(cDigits.length);
+      } else {
+        phoneNumber = rawPhone.replace(/^\+\d{1,3}\s*/, "").trim();
+      }
+    }
+  }
+
+  return {
+    firstName,
+    lastName,
+    username,
+    countryCode,
+    phoneNumber,
+  };
 }

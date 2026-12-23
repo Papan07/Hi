@@ -5,6 +5,7 @@ import { AvatarContent } from "@/components/chat/user-avatar";
 import { getAvatarGradient, getInitials } from "@/lib/chat/avatar";
 import {
   buildSavedContactRecord,
+  parseUserToContactFormFields,
   type SavedContact,
 } from "@/lib/chat/saved-contacts";
 import type { ChatDirectoryUser } from "@/lib/chat/server";
@@ -33,13 +34,13 @@ export function MobileSaveContactModal({
   const [countryCode, setCountryCode] = useState<string>("+91");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [searchMatches, setSearchMatches] = useState<ChatDirectoryUser[]>([]);
   const [matchedUser, setMatchedUser] = useState<ChatDirectoryUser | null>(
     null
   );
   const [lookupLoading, setLookupLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -47,7 +48,7 @@ export function MobileSaveContactModal({
   const cleanLookupUser = username.trim().replace(/^@+/, "").toLowerCase();
   const cleanLookupDigits = phoneNumber.replace(/\D/g, "");
   const hasLookupQuery =
-    open && (cleanLookupUser.length >= 2 || cleanLookupDigits.length >= 6);
+    open && (cleanLookupUser.length >= 2 || cleanLookupDigits.length >= 10);
 
   useEffect(() => {
     if (!hasLookupQuery) return;
@@ -55,7 +56,7 @@ export function MobileSaveContactModal({
     let active = true;
     const controller = new AbortController();
     const queryToUse =
-      cleanLookupUser.length >= 2 ? cleanLookupUser : cleanLookupDigits;
+      cleanLookupDigits.length >= 10 ? cleanLookupDigits : cleanLookupUser;
 
     const timer = setTimeout(async () => {
       setLookupLoading(true);
@@ -68,20 +69,12 @@ export function MobileSaveContactModal({
         const data = (await res.json()) as { users: ChatDirectoryUser[] };
         const others = data.users.filter((u) => u.id !== currentUserId);
 
-        const exact =
-          others.find(
-            (u) =>
-              (cleanLookupUser.length >= 2 &&
-                u.username?.toLowerCase() === cleanLookupUser) ||
-              (cleanLookupDigits.length >= 7 &&
-                u.phoneNumber
-                  ?.replace(/\D/g, "")
-                  .endsWith(cleanLookupDigits.slice(-10)))
-          ) ??
-          others[0] ??
-          null;
-
-        if (active) setMatchedUser(exact);
+        if (active) {
+          setSearchMatches(others);
+          setMatchedUser((prev) =>
+            prev ? (others.find((u) => u.id === prev.id) ?? null) : null
+          );
+        }
       } catch {
         // Ignore aborted lookups.
       } finally {
@@ -99,7 +92,23 @@ export function MobileSaveContactModal({
   if (!open) return null;
 
   const effectiveMatchedUser = hasLookupQuery ? matchedUser : null;
+  const effectiveMatches = hasLookupQuery ? searchMatches : [];
   const effectiveLookupLoading = hasLookupQuery && lookupLoading;
+
+  function handleSelectAccount(account: ChatDirectoryUser) {
+    const fields = parseUserToContactFormFields(
+      account,
+      COUNTRY_CODES,
+      countryCode
+    );
+    setFirstName(fields.firstName);
+    setLastName(fields.lastName);
+    setUsername(fields.username);
+    setCountryCode(fields.countryCode);
+    setPhoneNumber(fields.phoneNumber);
+    setMatchedUser(account);
+    setError(null);
+  }
 
   function resetAndClose() {
     setFirstName("");
@@ -107,19 +116,10 @@ export function MobileSaveContactModal({
     setUsername("");
     setPhoneNumber("");
     setPhotoPreview(null);
+    setSearchMatches([]);
     setMatchedUser(null);
     setError(null);
     onClose();
-  }
-
-  async function handleCopyUserId(userId: string) {
-    try {
-      await navigator.clipboard.writeText(userId);
-      setCopiedId(userId);
-      setTimeout(() => setCopiedId(null), 1800);
-    } catch {
-      // Ignore clipboard permission failures.
-    }
   }
 
   async function handleCopyInviteLink() {
@@ -365,58 +365,62 @@ export function MobileSaveContactModal({
               </div>
             </div>
 
-            {/* Live Account Match Card */}
+            {/* Live Account Match Results (tap any account to auto-fill form) */}
             {effectiveLookupLoading ? (
               <div className="rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-panel-bg,#FFFFFF)]/80 px-4 py-3 text-xs text-[var(--chat-text-muted)]">
                 Checking Hiee! accounts...
               </div>
             ) : (
-              effectiveMatchedUser && (
-                <div className="rounded-2xl border border-[var(--chat-accent)]/30 bg-[var(--chat-panel-bg,#FFFFFF)]/90 p-3.5 shadow-xs">
-                  <div className="flex items-center gap-2.5">
-                    <div
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarGradient(effectiveMatchedUser.id)} text-xs font-bold text-[#232234]`}
-                    >
-                      <AvatarContent
-                        avatarUrl={effectiveMatchedUser.avatarUrl}
-                        name={effectiveMatchedUser.name}
-                        initials={getInitials(effectiveMatchedUser.name)}
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-bold text-[var(--chat-text)]">
-                        {effectiveMatchedUser.name}{" "}
-                        <span className="font-semibold text-[#36C575]">
-                          · On Hiee!
-                        </span>
-                      </p>
-                      <p className="truncate text-[11px] text-[var(--chat-text-muted)]">
-                        {effectiveMatchedUser.username
-                          ? `@${effectiveMatchedUser.username}`
-                          : effectiveMatchedUser.email}
-                        {effectiveMatchedUser.phoneNumber
-                          ? ` · ${effectiveMatchedUser.phoneNumber}`
-                          : ""}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-[var(--chat-surface)] px-3 py-1.5">
-                    <span className="truncate font-mono text-[11px] font-semibold text-[var(--chat-text)]">
-                      User ID: {effectiveMatchedUser.id}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopyUserId(effectiveMatchedUser.id)
-                      }
-                      className="shrink-0 text-[11px] font-bold text-[var(--chat-accent)] hover:underline"
-                    >
-                      {copiedId === effectiveMatchedUser.id
-                        ? "Copied"
-                        : "Copy ID"}
-                    </button>
-                  </div>
+              effectiveMatches.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
+                    Tap an account to fill details
+                  </p>
+                  {effectiveMatches.map((account) => {
+                    const isSelected = effectiveMatchedUser?.id === account.id;
+                    return (
+                      <div
+                        key={account.id}
+                        className={`rounded-2xl border p-3.5 shadow-xs transition ${
+                          isSelected
+                            ? "border-[var(--chat-accent)] bg-[var(--chat-panel-bg,#FFFFFF)] ring-1 ring-[var(--chat-accent)]/25"
+                            : "border-[var(--chat-border)] bg-[var(--chat-panel-bg,#FFFFFF)]/85 hover:border-[var(--chat-accent)]/40"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectAccount(account)}
+                          className="flex w-full items-center gap-2.5 text-left"
+                        >
+                          <div
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarGradient(account.id)} text-xs font-bold text-[#232234]`}
+                          >
+                            <AvatarContent
+                              avatarUrl={account.avatarUrl}
+                              name={account.name}
+                              initials={getInitials(account.name)}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-bold text-[var(--chat-text)]">
+                              {account.name}{" "}
+                              <span className="font-semibold text-[#36C575]">
+                                · On Hiee!
+                              </span>
+                            </p>
+                            <p className="truncate text-[11px] text-[var(--chat-text-muted)]">
+                              {account.username
+                                ? `@${account.username}`
+                                : account.email}
+                              {account.phoneNumber
+                                ? ` · ${account.phoneNumber}`
+                                : ""}
+                            </p>
+                          </div>
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )
             )}

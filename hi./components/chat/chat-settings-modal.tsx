@@ -723,24 +723,26 @@ export function ChatSettingsModal({
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] px-4 py-3">
                   <div className="min-w-0">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
-                      Hiee! User ID
+                      Hiee! Handle
                     </p>
-                    <p className="truncate font-mono text-xs font-semibold text-[var(--chat-text)]">
-                      {user.id}
+                    <p className="truncate text-xs font-semibold text-[var(--chat-text)]">
+                      {user.username ? `@${user.username}` : user.email}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={async () => {
                       await navigator.clipboard
-                        .writeText(user.id)
+                        .writeText(
+                          user.username ? `@${user.username}` : user.email
+                        )
                         .catch(() => {});
                       setCopiedUserId(true);
                       setTimeout(() => setCopiedUserId(false), 2000);
                     }}
                     className="rounded-xl border border-[var(--chat-border)] bg-[var(--chat-panel-bg,var(--chat-bg))] px-3 py-1.5 text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
                   >
-                    {copiedUserId ? "Copied ✓" : "Copy ID"}
+                    {copiedUserId ? "Copied ✓" : "Copy"}
                   </button>
                 </div>
               </div>

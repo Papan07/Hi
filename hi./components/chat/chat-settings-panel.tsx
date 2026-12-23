@@ -2385,23 +2385,25 @@ export function ChatSettingsPanel({
                     </p>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <span>
-                        User ID:{" "}
-                        <code className="font-mono font-semibold text-[var(--chat-text)]">
-                          {user.id}
-                        </code>
+                        Account:{" "}
+                        <span className="font-semibold text-[var(--chat-text)]">
+                          {user.username ? `@${user.username}` : user.email}
+                        </span>
                       </span>
                       <button
                         type="button"
                         onClick={async () => {
                           await navigator.clipboard
-                            .writeText(user.id)
+                            .writeText(
+                              user.username ? `@${user.username}` : user.email
+                            )
                             .catch(() => {});
                           setCopiedUserId(true);
                           setTimeout(() => setCopiedUserId(false), 2000);
                         }}
                         className="rounded-lg border border-[var(--chat-border)] bg-[var(--chat-panel-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
                       >
-                        {copiedUserId ? "Copied ✓" : "Copy ID"}
+                        {copiedUserId ? "Copied ✓" : "Copy"}
                       </button>
                     </div>
                   </div>

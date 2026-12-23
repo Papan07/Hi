@@ -19,6 +19,7 @@ export async function GET(request: Request) {
     const qNoAt = rawQ.replace(/^@+/, "");
     const digits = rawQ.replace(/\D/g, "");
     const isPureDigits = /^\+?[\d\s()-]+$/.test(rawQ);
+    const isPhoneSearch = isPureDigits && digits.length >= 10;
     const isAtHandle = rawQ.startsWith("@");
     const isEmailQuery = !isAtHandle && rawQ.includes("@");
 
@@ -34,16 +35,14 @@ export async function GET(request: Request) {
       orFilters.push({ email: { equals: rawQ, mode: "insensitive" } });
     } else if (isAtHandle) {
       orFilters.push({ username: { contains: qNoAt, mode: "insensitive" } });
-    } else if (isPureDigits) {
-      orFilters.push({ phoneNumber: { contains: digits.slice(-6) } });
+    } else if (isPhoneSearch) {
+      // Broad tail match to handle formatted numbers, then exact full-number filter below.
+      orFilters.push({ phoneNumber: { contains: digits.slice(-4) } });
     } else {
       orFilters.push(
         { name: { contains: rawQ, mode: "insensitive" } },
         { username: { contains: qNoAt, mode: "insensitive" } }
       );
-      if (digits.length >= 6) {
-        orFilters.push({ phoneNumber: { contains: digits.slice(-6) } });
-      }
     }
 
     const candidates = await prisma.user.findMany({
@@ -73,17 +72,25 @@ export async function GET(request: Request) {
         if (isAtHandle) {
           return u.username?.toLowerCase().includes(qNoAtLower) ?? false;
         }
+        if (isPhoneSearch) {
+          const userDigits = u.phoneNumber.replace(/\D/g, "");
+          if (userDigits.length < 10) return false;
+          return (
+            userDigits === digits ||
+            (userDigits.slice(-10) === digits.slice(-10) &&
+              (digits.length === 10 ||
+                userDigits.length === 10 ||
+                userDigits.endsWith(digits) ||
+                digits.endsWith(userDigits)))
+          );
+        }
         if (isPureDigits) {
-          return u.phoneNumber.replace(/\D/g, "").includes(digits);
+          return false;
         }
-        const matchesNameOrUsername =
+        return (
           u.name.toLowerCase().includes(qLower) ||
-          (u.username?.toLowerCase().includes(qNoAtLower) ?? false);
-        if (matchesNameOrUsername) return true;
-        if (digits.length >= 6) {
-          return u.phoneNumber.replace(/\D/g, "").includes(digits);
-        }
-        return false;
+          (u.username?.toLowerCase().includes(qNoAtLower) ?? false)
+        );
       })
       .slice(0, 10);
 
@@ -100,7 +107,8 @@ export async function GET(request: Request) {
           name: u.name,
           username: u.username,
           email: u.email,
-          phoneNumber: u.phoneNumber,
+          // Reveal phone number ONLY when the caller searched with the full phone number.
+          phoneNumber: isPhoneSearch ? u.phoneNumber : null,
           statusNote: hideAbout ? null : u.statusNote,
           avatarUrl: hidePhoto ? null : (avatarMap.get(u.id) ?? null),
         };

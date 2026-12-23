@@ -6,6 +6,7 @@ import { getAvatarGradient, getInitials } from "@/lib/chat/avatar";
 import {
   buildSavedContactRecord,
   hasSpecificUserSearch,
+  parseUserToContactFormFields,
   type SavedContact,
 } from "@/lib/chat/saved-contacts";
 import type { ChatDirectoryUser, SerializedThread } from "@/lib/chat/server";
@@ -51,6 +52,7 @@ export function ChatPeoplePanel({
   const [countryCode, setCountryCode] = useState<string>("+91");
   const [phoneInput, setPhoneInput] = useState("");
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [searchMatches, setSearchMatches] = useState<ChatDirectoryUser[]>([]);
   const [matchedUser, setMatchedUser] = useState<ChatDirectoryUser | null>(
     null
   );
@@ -59,7 +61,6 @@ export function ChatPeoplePanel({
   const [formNotice, setFormNotice] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Quick group message modal
   const [groupOpen, setGroupOpen] = useState(false);
@@ -110,11 +111,11 @@ export function ChatPeoplePanel({
 
   const effectiveLoading = hasDirectorySearch && loading;
 
-  // Live lookup in Add New Contact when typing username or phone number
+  // Live lookup in Add New Contact when typing username or full phone number
   const cleanLookupUser = usernameInput.trim().replace(/^@+/, "").toLowerCase();
   const cleanLookupDigits = phoneInput.replace(/\D/g, "");
   const hasLookupQuery =
-    cleanLookupUser.length >= 2 || cleanLookupDigits.length >= 6;
+    cleanLookupUser.length >= 2 || cleanLookupDigits.length >= 10;
 
   useEffect(() => {
     if (!hasLookupQuery) {
@@ -124,7 +125,7 @@ export function ChatPeoplePanel({
     let active = true;
     const controller = new AbortController();
     const queryToUse =
-      cleanLookupUser.length >= 2 ? cleanLookupUser : cleanLookupDigits;
+      cleanLookupDigits.length >= 10 ? cleanLookupDigits : cleanLookupUser;
 
     const timer = setTimeout(async () => {
       setLookupLoading(true);
@@ -137,22 +138,11 @@ export function ChatPeoplePanel({
         const data = (await res.json()) as { users: ChatDirectoryUser[] };
         const others = data.users.filter((u) => u.id !== currentUserId);
 
-        // Prefer exact username match or exact phone digits match
-        const exact =
-          others.find(
-            (u) =>
-              (cleanLookupUser.length >= 2 &&
-                u.username?.toLowerCase() === cleanLookupUser) ||
-              (cleanLookupDigits.length >= 7 &&
-                u.phoneNumber
-                  ?.replace(/\D/g, "")
-                  .endsWith(cleanLookupDigits.slice(-10)))
-          ) ??
-          others[0] ??
-          null;
-
         if (active) {
-          setMatchedUser(exact);
+          setSearchMatches(others);
+          setMatchedUser((prev) =>
+            prev ? (others.find((u) => u.id === prev.id) ?? null) : null
+          );
         }
       } catch {
         // Ignore aborted requests.
@@ -169,7 +159,23 @@ export function ChatPeoplePanel({
   }, [hasLookupQuery, cleanLookupUser, cleanLookupDigits, currentUserId]);
 
   const effectiveMatchedUser = hasLookupQuery ? matchedUser : null;
+  const effectiveMatches = hasLookupQuery ? searchMatches : [];
   const effectiveLookupLoading = hasLookupQuery && lookupLoading;
+
+  function handleSelectAccount(account: ChatDirectoryUser) {
+    const fields = parseUserToContactFormFields(
+      account,
+      COUNTRY_CODES,
+      countryCode
+    );
+    setFirstName(fields.firstName);
+    setLastName(fields.lastName);
+    setUsernameInput(fields.username);
+    setCountryCode(fields.countryCode);
+    setPhoneInput(fields.phoneNumber);
+    setMatchedUser(account);
+    setFormError(null);
+  }
 
   const threadByPeerId = useMemo(() => {
     const map = new Map<string, SerializedThread>();
@@ -219,50 +225,50 @@ export function ChatPeoplePanel({
       avatarUrl: string | null;
       isRegistered: boolean;
     }> = [
-      ...searchedUsers.map((u) => {
-        const customSaved = savedByMatchedId.get(u.id);
-        return {
-          id: u.id,
-          name: customSaved?.name || u.name,
-          username: u.username,
-          phoneNumber: u.phoneNumber,
-          statusNote: u.statusNote,
-          avatarUrl: u.avatarUrl ?? null,
-          isRegistered: true,
-        };
-      }),
-      ...savedContacts
-        .filter((sc) => {
-          if (sc.matchedUserId && directoryIds.has(sc.matchedUserId)) {
-            return false;
-          }
-          if (!q) return true;
-          return (
-            sc.name.toLowerCase().includes(q) ||
-            (sc.username?.toLowerCase().includes(q.replace(/^@+/, "")) ??
-              false) ||
-            sc.phoneNumber.replace(/\D/g, "").includes(q.replace(/\D/g, ""))
-          );
-        })
-        .map((sc) => {
-          const thread = sc.matchedUserId
-            ? threadByPeerId.get(sc.matchedUserId)
-            : undefined;
+        ...searchedUsers.map((u) => {
+          const customSaved = savedByMatchedId.get(u.id);
           return {
-            id: sc.matchedUserId || sc.id,
-            name: sc.name,
-            username: sc.username,
-            phoneNumber: sc.phoneNumber,
-            statusNote:
-              thread?.noteText ??
-              (sc.matchedUserId
-                ? "Saved contact on Hiee!"
-                : "Saved contact (not on Hiee! yet)"),
-            avatarUrl: thread?.avatarUrl ?? null,
-            isRegistered: Boolean(sc.matchedUserId),
+            id: u.id,
+            name: customSaved?.name || u.name,
+            username: u.username,
+            phoneNumber: u.phoneNumber,
+            statusNote: u.statusNote,
+            avatarUrl: u.avatarUrl ?? null,
+            isRegistered: true,
           };
         }),
-    ];
+        ...savedContacts
+          .filter((sc) => {
+            if (sc.matchedUserId && directoryIds.has(sc.matchedUserId)) {
+              return false;
+            }
+            if (!q) return true;
+            return (
+              sc.name.toLowerCase().includes(q) ||
+              (sc.username?.toLowerCase().includes(q.replace(/^@+/, "")) ??
+                false) ||
+              sc.phoneNumber.replace(/\D/g, "").includes(q.replace(/\D/g, ""))
+            );
+          })
+          .map((sc) => {
+            const thread = sc.matchedUserId
+              ? threadByPeerId.get(sc.matchedUserId)
+              : undefined;
+            return {
+              id: sc.matchedUserId || sc.id,
+              name: sc.name,
+              username: sc.username,
+              phoneNumber: sc.phoneNumber,
+              statusNote:
+                thread?.noteText ??
+                (sc.matchedUserId
+                  ? "Saved contact on Hiee!"
+                  : "Saved contact (not on Hiee! yet)"),
+              avatarUrl: thread?.avatarUrl ?? null,
+              isRegistered: Boolean(sc.matchedUserId),
+            };
+          }),
+      ];
 
     allItems.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -287,16 +293,6 @@ export function ChatPeoplePanel({
       setTimeout(() => setCopiedInvite(false), 2200);
     } catch {
       setFormNotice(`Share this invite link: ${inviteUrl}`);
-    }
-  }
-
-  async function handleCopyUserId(userId: string) {
-    try {
-      await navigator.clipboard.writeText(userId);
-      setCopiedId(userId);
-      setTimeout(() => setCopiedId(null), 1800);
-    } catch {
-      // Ignore clipboard permission failures.
     }
   }
 
@@ -529,15 +525,17 @@ export function ChatPeoplePanel({
                                   }`
                                   : person.phoneNumber || "Active on Hiee!"}
                             </p>
-                            {isSearching && person.isRegistered && (
-                              <p className="mt-0.5 truncate font-mono text-[10px] font-semibold text-[var(--chat-accent)]">
-                                ID: {person.id}
-                                {person.username ? ` · @${person.username}` : ""}
-                                {person.phoneNumber
-                                  ? ` · ${person.phoneNumber}`
-                                  : ""}
-                              </p>
-                            )}
+                            {isSearching &&
+                              person.isRegistered &&
+                              (person.username || person.phoneNumber) && (
+                                <p className="mt-0.5 truncate text-[11px] font-semibold text-[var(--chat-accent)]">
+                                  {person.username ? `@${person.username}` : ""}
+                                  {person.username && person.phoneNumber
+                                    ? " · "
+                                    : ""}
+                                  {person.phoneNumber ?? ""}
+                                </p>
+                              )}
                           </div>
                         </button>
 
@@ -772,72 +770,75 @@ export function ChatPeoplePanel({
               </div>
             </div>
 
-            {/* Live Account Match Card showing User ID when username/number matches */}
+            {/* Live Account Match Results (click any account to fill form) */}
             {effectiveLookupLoading ? (
               <div className="rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-panel-bg,#FFFFFF)]/80 px-4 py-3 text-xs text-[var(--chat-text-muted)]">
                 Checking Hiee! accounts...
               </div>
             ) : (
-              effectiveMatchedUser && (
-                <div className="rounded-2xl border border-[var(--chat-accent)]/30 bg-[var(--chat-panel-bg,#FFFFFF)]/90 p-3.5 shadow-xs">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
+              effectiveMatches.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--chat-text-muted)]">
+                    Click an account to fill details
+                  </p>
+                  {effectiveMatches.map((account) => {
+                    const isSelected = effectiveMatchedUser?.id === account.id;
+                    return (
                       <div
-                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarGradient(effectiveMatchedUser.id)} text-xs font-bold text-[#232234]`}
+                        key={account.id}
+                        className={`rounded-2xl border p-3.5 shadow-xs transition ${isSelected
+                          ? "border-[var(--chat-accent)] bg-[var(--chat-panel-bg,#FFFFFF)] ring-1 ring-[var(--chat-accent)]/25"
+                          : "border-[var(--chat-border)] bg-[var(--chat-panel-bg,#FFFFFF)]/85 hover:border-[var(--chat-accent)]/40"
+                          }`}
                       >
-                        <AvatarContent
-                          avatarUrl={effectiveMatchedUser.avatarUrl}
-                          name={effectiveMatchedUser.name}
-                          initials={getInitials(effectiveMatchedUser.name)}
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-bold text-[var(--chat-text)]">
-                          {effectiveMatchedUser.name}{" "}
-                          <span className="font-semibold text-[#36C575]">
-                            · On Hiee!
-                          </span>
-                        </p>
-                        <p className="truncate text-[11px] text-[var(--chat-text-muted)]">
-                          {effectiveMatchedUser.username
-                            ? `@${effectiveMatchedUser.username}`
-                            : effectiveMatchedUser.email}
-                          {effectiveMatchedUser.phoneNumber
-                            ? ` · ${effectiveMatchedUser.phoneNumber}`
-                            : ""}
-                        </p>
-                      </div>
-                    </div>
+                        <div className="flex items-center justify-between gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectAccount(account)}
+                            className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                          >
+                            <div
+                              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarGradient(account.id)} text-xs font-bold text-[#232234]`}
+                            >
+                              <AvatarContent
+                                avatarUrl={account.avatarUrl}
+                                name={account.name}
+                                initials={getInitials(account.name)}
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-bold text-[var(--chat-text)]">
+                                {account.name}{" "}
+                                <span className="font-semibold text-[#36C575]">
+                                  · On Hiee!
+                                </span>
+                              </p>
+                              <p className="truncate text-[11px] text-[var(--chat-text-muted)]">
+                                {account.username
+                                  ? `@${account.username}`
+                                  : account.email}
+                                {account.phoneNumber
+                                  ? ` · ${account.phoneNumber}`
+                                  : ""}
+                              </p>
+                            </div>
+                          </button>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void onStartChat({
-                          recipientId: effectiveMatchedUser.id,
-                        })
-                      }
-                      className="shrink-0 rounded-full bg-[var(--chat-pill-bg)] px-3.5 py-1.5 text-[11px] font-bold text-[var(--chat-pill-text)] transition hover:opacity-90"
-                    >
-                      Chat
-                    </button>
-                  </div>
-
-                  <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-[var(--chat-surface)] px-3 py-1.5">
-                    <span className="truncate font-mono text-[11px] font-semibold text-[var(--chat-text)]">
-                      User ID: {effectiveMatchedUser.id}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopyUserId(effectiveMatchedUser.id)
-                      }
-                      className="shrink-0 text-[11px] font-bold text-[var(--chat-accent)] hover:underline"
-                    >
-                      {copiedId === effectiveMatchedUser.id
-                        ? "Copied"
-                        : "Copy ID"}
-                    </button>
-                  </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onStartChat({
+                                recipientId: account.id,
+                              })
+                            }
+                            className="shrink-0 rounded-full bg-[var(--chat-pill-bg)] px-3 py-1.5 text-[11px] font-bold text-[var(--chat-pill-text)] transition hover:opacity-90"
+                          >
+                            Chat
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )
             )}

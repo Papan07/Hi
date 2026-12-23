@@ -7102,9 +7102,6 @@ export function ChatWorkspace({
                         {person.username ? `@${person.username}` : person.email}
                         {person.phoneNumber ? ` · ${person.phoneNumber}` : ""}
                       </p>
-                      <p className="truncate font-mono text-[10px] text-[var(--chat-text-faint)]">
-                        ID: {person.id}
-                      </p>
                     </div>
                   </button>
                 ))
