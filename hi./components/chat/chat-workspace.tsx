@@ -7378,27 +7378,6 @@ export function ChatWorkspace({
         />
       )}
 
-      {/* WhatsApp-style Profile Photo Menu / Camera / Crop-Rotate Editor */}
-      <ProfilePhotoModal
-        open={profilePhotoOpen}
-        userName={user.name}
-        initials={user.name.slice(0, 2).toUpperCase()}
-        currentAvatarUrl={user.avatarUrl ?? null}
-        onClose={() => setProfilePhotoOpen(false)}
-        onAvatarChanged={(nextUrl) => {
-          setUser((prev) => ({ ...prev, avatarUrl: nextUrl }));
-          try {
-            if (nextUrl) {
-              window.localStorage.setItem(`hi_user_avatar_${user.id}`, nextUrl);
-            } else {
-              window.localStorage.removeItem(`hi_user_avatar_${user.id}`);
-            }
-          } catch {
-            // Ignore storage write errors.
-          }
-        }}
-      />
-
       {/* Unified Settings / Profile / Switch Account Modal */}
       {(activeModal === "settings" ||
         activeModal === "profile" ||
@@ -7416,6 +7395,10 @@ export function ChatWorkspace({
             user={user}
             onUserUpdated={setUser}
             onOpenProfilePhoto={() => setProfilePhotoOpen(true)}
+            onOpenFullSettings={() => {
+              setNavSection("settings");
+              setShowMobileSettingsDetail(false);
+            }}
             statusNote={myNote}
             onStatusNoteUpdated={setMyNote}
             appThemeId={appThemeId}
@@ -7451,6 +7434,27 @@ export function ChatWorkspace({
             onClose={() => setActiveModal(null)}
           />
         )}
+
+      {/* WhatsApp-style Profile Photo Menu / Camera / Crop-Rotate Editor */}
+      <ProfilePhotoModal
+        open={profilePhotoOpen}
+        userName={user.name}
+        initials={user.name.slice(0, 2).toUpperCase()}
+        currentAvatarUrl={user.avatarUrl ?? null}
+        onClose={() => setProfilePhotoOpen(false)}
+        onAvatarChanged={(nextUrl) => {
+          setUser((prev) => ({ ...prev, avatarUrl: nextUrl }));
+          try {
+            if (nextUrl) {
+              window.localStorage.setItem(`hi_user_avatar_${user.id}`, nextUrl);
+            } else {
+              window.localStorage.removeItem(`hi_user_avatar_${user.id}`);
+            }
+          } catch {
+            // Ignore storage write errors.
+          }
+        }}
+      />
 
       {/* Document Viewer Modal */}
       <DocumentViewerModal
