@@ -9,7 +9,7 @@ interface FirebaseServiceAccount {
 }
 
 export interface PushPayload {
-  kind: "message" | "call";
+  kind: "message" | "call" | "call_cancel";
   title: string;
   body: string;
   conversationId: string;
@@ -143,12 +143,53 @@ async function sendFcmPush(
   if (!accessToken) return [];
 
   const staleTokens: string[] = [];
-  const channelId =
-    payload.kind === "call" ? "hiee_calls" : "hiee_messages";
+  const isCallSignal = payload.kind === "call" || payload.kind === "call_cancel";
+  const channelId = isCallSignal ? "hiee_calls" : "hiee_messages";
 
   await Promise.all(
     tokens.map(async (token) => {
       try {
+        const messageBody = isCallSignal
+          ? {
+              token,
+              data: {
+                kind: payload.kind,
+                title: payload.title,
+                body: payload.body,
+                conversationId: payload.conversationId,
+                callType: payload.callType ?? "audio",
+                callerId: payload.callerId ?? "",
+              },
+              android: {
+                priority: "HIGH",
+                ttl: payload.kind === "call" ? "45s" : "30s",
+              },
+            }
+          : {
+              token,
+              notification: {
+                title: payload.title,
+                body: payload.body,
+              },
+              data: {
+                kind: payload.kind,
+                title: payload.title,
+                body: payload.body,
+                conversationId: payload.conversationId,
+                callType: payload.callType ?? "",
+                callerId: payload.callerId ?? "",
+              },
+              android: {
+                priority: "HIGH",
+                ttl: "86400s",
+                notification: {
+                  channel_id: channelId,
+                  sound: "default",
+                  tag: `hiee-msg-${payload.conversationId}`,
+                },
+              },
+            };
+
         const res = await fetch(
           `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`,
           {
@@ -157,33 +198,7 @@ async function sendFcmPush(
               Authorization: `Bearer ${accessToken}`,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({
-              message: {
-                token,
-                notification: {
-                  title: payload.title,
-                  body: payload.body,
-                },
-                data: {
-                  kind: payload.kind,
-                  conversationId: payload.conversationId,
-                  callType: payload.callType ?? "",
-                  callerId: payload.callerId ?? "",
-                },
-                android: {
-                  priority: "HIGH",
-                  ttl: payload.kind === "call" ? "45s" : "86400s",
-                  notification: {
-                    channel_id: channelId,
-                    sound: "default",
-                    tag:
-                      payload.kind === "call"
-                        ? "hiee-incoming-call"
-                        : `hiee-msg-${payload.conversationId}`,
-                  },
-                },
-              },
-            }),
+            body: JSON.stringify({ message: messageBody }),
           }
         );
 

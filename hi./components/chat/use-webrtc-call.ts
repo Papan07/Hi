@@ -501,7 +501,10 @@ export function useWebRtcCall({
       void fetch("/api/chat/calls/notify", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ peerId: incoming.fromUserId }),
+        body: JSON.stringify({
+          peerId: incoming.fromUserId,
+          action: "decline",
+        }),
       }).catch(() => {});
 
       setStatus("connected");
@@ -535,7 +538,10 @@ export function useWebRtcCall({
       void fetch("/api/chat/calls/notify", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ peerId: incoming.fromUserId }),
+        body: JSON.stringify({
+          peerId: incoming.fromUserId,
+          action: "decline",
+        }),
       }).catch(() => {});
     }
     cleanupMediaAndPc();
@@ -551,7 +557,10 @@ export function useWebRtcCall({
       void fetch("/api/chat/calls/notify", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ peerId: activePeer.id }),
+        body: JSON.stringify({
+          peerId: activePeer.id,
+          action: "cancel",
+        }),
       }).catch(() => {});
     }
     cleanupMediaAndPc();

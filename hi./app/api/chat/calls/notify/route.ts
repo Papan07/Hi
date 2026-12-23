@@ -5,6 +5,7 @@ import { handleAuthRouteError } from "@/lib/auth/http";
 import { AuthFlowError } from "@/lib/auth/otp";
 import { getSessionPayload } from "@/lib/auth/session";
 import { assertConversationMember } from "@/lib/chat/server";
+import { emitToUser } from "@/lib/chat/realtime";
 import { sendPushToUser } from "@/lib/chat/push-server";
 
 export async function POST(request: Request) {
@@ -108,8 +109,14 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
-    const body = rawBody as { peerId?: unknown } | null;
+    const body = rawBody as { peerId?: unknown; action?: unknown } | null;
     const peerId = typeof body?.peerId === "string" ? body.peerId.trim() : "";
+    const action =
+      body?.action === "decline"
+        ? "decline"
+        : body?.action === "cancel"
+          ? "cancel"
+          : null;
 
     if (peerId) {
       await prisma.pendingCall.deleteMany({
@@ -120,6 +127,25 @@ export async function DELETE(request: Request) {
           ],
         },
       });
+
+      if (action === "decline") {
+        after(async () => {
+          await emitToUser(peerId, "webrtc:reject", {
+            fromUserId: session.sub,
+            reason: "Call declined",
+          });
+        });
+      } else if (action === "cancel") {
+        after(async () => {
+          await sendPushToUser(peerId, {
+            kind: "call_cancel",
+            title: "",
+            body: "",
+            conversationId: "",
+            callerId: session.sub,
+          });
+        });
+      }
     }
 
     return NextResponse.json({ ok: true });

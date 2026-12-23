@@ -1,5 +1,10 @@
 interface NativeNotifyBridge {
-  showCallNotification?: (callerName: string, callTypeLabel: string) => void;
+  showCallNotification?: (
+    callerName: string,
+    callTypeLabel: string,
+    conversationId?: string,
+    callerId?: string
+  ) => void;
   cancelCallNotification?: () => void;
   showMessageNotification?: (senderName: string, messageText: string) => void;
 }
@@ -232,6 +237,8 @@ export function notifyIncomingMessage(params: {
 export function notifyIncomingCall(params: {
   callerName: string;
   callType: "audio" | "video";
+  conversationId?: string;
+  callerId?: string;
 }): void {
   if (typeof window === "undefined") return;
   const callLabel =
@@ -239,7 +246,12 @@ export function notifyIncomingCall(params: {
 
   if (window.HieeNativeNotify?.showCallNotification) {
     try {
-      window.HieeNativeNotify.showCallNotification(params.callerName, callLabel);
+      window.HieeNativeNotify.showCallNotification(
+        params.callerName,
+        callLabel,
+        params.conversationId ?? "",
+        params.callerId ?? ""
+      );
     } catch {
       // Ignore native bridge errors.
     }

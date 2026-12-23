@@ -22,6 +22,7 @@ export interface SerializedMessage {
   text: string;
   time: string;
   createdAt: string;
+  delivered?: boolean;
   read: boolean;
   replyTo?: {
     id: string;
@@ -56,8 +57,10 @@ export interface SerializedThread {
   pinnedText?: string | null;
   lastMessageText: string;
   lastMessageSenderIsMe: boolean;
+  lastMessageDelivered?: boolean;
   lastMessageRead: boolean;
   lastMessageTime: string;
+  lastMessageCreatedAt?: string | null;
   updatedAt: string;
 }
 
@@ -139,6 +142,7 @@ interface RawMessageWithRelations {
   reactions: unknown;
   editedAt?: Date | null;
   deletedForEveryoneAt?: Date | null;
+  deliveredAt?: Date | null;
   readAt: Date | null;
   createdAt: Date;
   sender: {
@@ -172,6 +176,7 @@ export function serializeMessage(
     text: deletedForEveryone ? "This message was deleted" : msg.body,
     time: formatMessageTime(msg.createdAt),
     createdAt: msg.createdAt.toISOString(),
+    delivered: Boolean(msg.deliveredAt || msg.readAt),
     read: Boolean(msg.readAt),
     edited,
     deletedForEveryone,
@@ -306,6 +311,7 @@ async function fetchUserConversations(currentUserId: string) {
           senderId: true,
           body: true,
           deletedForEveryoneAt: true,
+          deliveredAt: true,
           readAt: true,
           createdAt: true,
         },
@@ -403,10 +409,12 @@ export async function listUserConversationsWithSelfAvatar(
           : lastMsg.body
         : "No messages yet",
       lastMessageSenderIsMe: lastMsg ? lastMsg.senderId === currentUserId : false,
+      lastMessageDelivered: Boolean(lastMsg?.deliveredAt || lastMsg?.readAt),
       lastMessageRead: Boolean(lastMsg?.readAt),
       lastMessageTime: lastMsg
         ? formatThreadTime(lastMsg.createdAt)
         : formatThreadTime(conv.updatedAt),
+      lastMessageCreatedAt: lastMsg ? lastMsg.createdAt.toISOString() : null,
       updatedAt: conv.updatedAt.toISOString(),
     };
   });
@@ -456,14 +464,23 @@ export async function getInitialConversationMessages(
   });
 
   if (unreadCount > 0) {
-    const [, messages] = await Promise.all([
+    const now = new Date();
+    const [, , messages] = await Promise.all([
       prisma.message.updateMany({
         where: {
           conversationId,
           senderId: { not: currentUserId },
           readAt: null,
         },
-        data: { readAt: new Date() },
+        data: { readAt: now },
+      }),
+      prisma.message.updateMany({
+        where: {
+          conversationId,
+          senderId: { not: currentUserId },
+          deliveredAt: null,
+        },
+        data: { deliveredAt: now },
       }),
       messagesPromise,
     ]);
@@ -492,14 +509,25 @@ export async function getConversationMessages(
   const conv = await assertConversationMember(conversationId, currentUserId);
 
   // Mark incoming unread messages as read when opening/polling the thread.
-  const marked = await prisma.message.updateMany({
-    where: {
-      conversationId,
-      senderId: { not: currentUserId },
-      readAt: null,
-    },
-    data: { readAt: new Date() },
-  });
+  const now = new Date();
+  const [marked] = await Promise.all([
+    prisma.message.updateMany({
+      where: {
+        conversationId,
+        senderId: { not: currentUserId },
+        readAt: null,
+      },
+      data: { readAt: now },
+    }),
+    prisma.message.updateMany({
+      where: {
+        conversationId,
+        senderId: { not: currentUserId },
+        deliveredAt: null,
+      },
+      data: { deliveredAt: now },
+    }),
+  ]);
 
   if (marked.count > 0) {
     const peerId =
@@ -566,6 +594,7 @@ export async function getLatestVisibleMessagePreview(
       senderId: true,
       body: true,
       deletedForEveryoneAt: true,
+      deliveredAt: true,
       readAt: true,
       createdAt: true,
     },
@@ -578,7 +607,9 @@ export async function getLatestVisibleMessagePreview(
         : latest.body
       : "No messages yet",
     lastMessageSenderIsMe: latest ? latest.senderId === userId : false,
+    lastMessageDelivered: Boolean(latest?.deliveredAt || latest?.readAt),
     lastMessageRead: Boolean(latest?.readAt),
     lastMessageTime: latest ? formatThreadTime(latest.createdAt) : "",
+    lastMessageCreatedAt: latest ? latest.createdAt.toISOString() : null,
   };
 }

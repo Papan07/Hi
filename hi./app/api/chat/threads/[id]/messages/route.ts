@@ -123,6 +123,7 @@ export async function POST(
             ? "🎥 Video"
             : "📎 Shared an attachment";
 
+    const now = new Date();
     const [created] = await prisma.$transaction([
       prisma.message.create({
         data: {
@@ -134,7 +135,8 @@ export async function POST(
           attachmentType,
           attachmentUrl,
           attachmentDuration,
-          readAt: isSelfChat ? new Date() : null,
+          deliveredAt: isSelfChat ? now : null,
+          readAt: isSelfChat ? now : null,
         },
         include: {
           sender: { select: { id: true, name: true } },

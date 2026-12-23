@@ -65,6 +65,7 @@ public class MainActivity extends BridgeActivity {
     private int currentTopColor = DEFAULT_BAR_COLOR;
     private int currentBottomColor = DEFAULT_BAR_COLOR;
     private volatile boolean isOngoingCall = false;
+    private String pendingCallActionJson = null;
 
     private static final String COLOR_SYNC_JS =
         "(function(){" +
@@ -213,12 +214,16 @@ public class MainActivity extends BridgeActivity {
             this.bridge.addWebViewListener(new WebViewListener() {
                 @Override
                 public void onPageLoaded(WebView webView) {
-                    webView.post(() -> webView.evaluateJavascript(COLOR_SYNC_JS, null));
+                    webView.post(() -> {
+                        webView.evaluateJavascript(COLOR_SYNC_JS, null);
+                        dispatchPendingCallActionToWebView();
+                    });
                 }
             });
         }
 
-        ensureNotificationChannels();
+        handleCallActionIntent(getIntent());
+        CallNotificationHelper.ensureChannels(this);
         requestNotificationPermissionIfNeeded();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -249,6 +254,53 @@ public class MainActivity extends BridgeActivity {
                 );
             }
         });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleCallActionIntent(intent);
+    }
+
+    private void handleCallActionIntent(Intent intent) {
+        if (intent == null) return;
+        String callAction = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_ACTION);
+        if (!"accept".equals(callAction)) {
+            return;
+        }
+        CallNotificationHelper.cancelCallNotification(this);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        }
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("action", "accept");
+            String callerId = intent.getStringExtra(CallNotificationHelper.EXTRA_CALLER_ID);
+            String convId = intent.getStringExtra(CallNotificationHelper.EXTRA_CONVERSATION_ID);
+            String callType = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_TYPE);
+            obj.put("callerId", callerId != null ? callerId : "");
+            obj.put("conversationId", convId != null ? convId : "");
+            obj.put("callType", callType != null ? callType : "audio");
+            pendingCallActionJson = obj.toString();
+            dispatchPendingCallActionToWebView();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void dispatchPendingCallActionToWebView() {
+        if (pendingCallActionJson == null) return;
+        WebView webView = this.bridge != null ? this.bridge.getWebView() : null;
+        if (webView == null) return;
+        String payload = pendingCallActionJson;
+        String js =
+            "(function(){try{" +
+            "var d=" + payload + ";" +
+            "window.__hieePendingCallAction=d;" +
+            "window.dispatchEvent(new CustomEvent('hiee-call-action',{detail:d}));" +
+            "}catch(e){}})();";
+        webView.post(() -> webView.evaluateJavascript(js, null));
     }
 
     @Override
@@ -349,47 +401,6 @@ public class MainActivity extends BridgeActivity {
         return Math.round(dp * density);
     }
 
-    private void ensureNotificationChannels() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        if (manager == null) return;
-
-        AudioAttributes ringAttrs = new AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build();
-
-        NotificationChannel callChannel = new NotificationChannel(
-            CALL_CHANNEL_ID,
-            "Incoming Calls",
-            NotificationManager.IMPORTANCE_HIGH
-        );
-        callChannel.setDescription("Incoming voice and video calls on Hiee!");
-        callChannel.enableVibration(true);
-        callChannel.setVibrationPattern(new long[]{0, 350, 200, 350});
-        callChannel.setSound(
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
-            ringAttrs
-        );
-        manager.createNotificationChannel(callChannel);
-
-        NotificationChannel msgChannel = new NotificationChannel(
-            MSG_CHANNEL_ID,
-            "Messages",
-            NotificationManager.IMPORTANCE_HIGH
-        );
-        msgChannel.setDescription("New message notifications on Hiee!");
-        msgChannel.enableVibration(true);
-        msgChannel.setSound(
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
-            new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-        );
-        manager.createNotificationChannel(msgChannel);
-    }
-
     private void requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -403,67 +414,64 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private PendingIntent createOpenAppPendingIntent() {
-        Intent intent = new Intent(this, MainActivity.class);
-        intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
-        }
-        return PendingIntent.getActivity(this, 0, intent, flags);
-    }
-
     private class NativeNotifyBridge {
         @JavascriptInterface
-        public void showCallNotification(String callerName, String callTypeLabel) {
-            runOnUiThread(() -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
-                        != PackageManager.PERMISSION_GRANTED) {
-                    return;
-                }
-                ensureNotificationChannels();
-                NotificationCompat.Builder builder = new NotificationCompat.Builder(MainActivity.this, CALL_CHANNEL_ID)
-                    .setSmallIcon(R.mipmap.ic_launcher)
-                    .setContentTitle(callerName != null ? callerName : "Hiee! Call")
-                    .setContentText(callTypeLabel != null ? callTypeLabel : "Incoming call")
-                    .setPriority(NotificationCompat.PRIORITY_MAX)
-                    .setCategory(NotificationCompat.CATEGORY_CALL)
-                    .setAutoCancel(true)
-                    .setOngoing(true)
-                    .setContentIntent(createOpenAppPendingIntent())
-                    .setFullScreenIntent(createOpenAppPendingIntent(), true);
+        public void showCallNotification(
+            String callerName,
+            String callTypeLabel,
+            String conversationId,
+            String callerId
+        ) {
+            String callType =
+                (callTypeLabel != null && callTypeLabel.toLowerCase().contains("video"))
+                    ? "video"
+                    : "audio";
+            runOnUiThread(() ->
+                CallNotificationHelper.showIncomingCallNotification(
+                    MainActivity.this,
+                    callerName,
+                    callType,
+                    conversationId,
+                    callerId
+                )
+            );
+        }
 
-                NotificationManagerCompat.from(MainActivity.this).notify(CALL_NOTIFICATION_ID, builder.build());
-            });
+        @JavascriptInterface
+        public void showCallNotification(String callerName, String callTypeLabel) {
+            showCallNotification(callerName, callTypeLabel, "", "");
         }
 
         @JavascriptInterface
         public void cancelCallNotification() {
             runOnUiThread(() ->
-                NotificationManagerCompat.from(MainActivity.this).cancel(CALL_NOTIFICATION_ID)
+                CallNotificationHelper.cancelCallNotification(MainActivity.this)
             );
         }
 
         @JavascriptInterface
         public void showMessageNotification(String senderName, String messageText) {
             runOnUiThread(() -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
-                        != PackageManager.PERMISSION_GRANTED) {
+                if (!CallNotificationHelper.hasNotificationPermission(MainActivity.this)) {
                     return;
                 }
-                ensureNotificationChannels();
-                NotificationCompat.Builder builder = new NotificationCompat.Builder(MainActivity.this, MSG_CHANNEL_ID)
+                CallNotificationHelper.ensureChannels(MainActivity.this);
+                NotificationCompat.Builder builder = new NotificationCompat.Builder(
+                    MainActivity.this,
+                    CallNotificationHelper.MSG_CHANNEL_ID
+                )
                     .setSmallIcon(R.mipmap.ic_launcher)
                     .setContentTitle(senderName != null ? senderName : "New message")
                     .setContentText(messageText != null ? messageText : "Sent you a message")
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                     .setAutoCancel(true)
-                    .setContentIntent(createOpenAppPendingIntent());
+                    .setContentIntent(CallNotificationHelper.createOpenAppIntent(MainActivity.this));
 
-                NotificationManagerCompat.from(MainActivity.this).notify(MSG_NOTIFICATION_ID, builder.build());
+                NotificationManagerCompat.from(MainActivity.this).notify(
+                    CallNotificationHelper.MSG_NOTIFICATION_ID,
+                    builder.build()
+                );
             });
         }
     }

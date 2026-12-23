@@ -6,9 +6,22 @@ declare global {
   interface Window {
     __hieeHandleBack?: () => boolean;
     HieeNativeBar?: unknown;
+    __hieePendingCallAction?: {
+      action: string;
+      callerId?: string;
+      conversationId?: string;
+      callType?: string;
+    };
   }
 }
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AuthUser } from "@/components/auth-portal";
 import { BrandLogo } from "@/components/brand-logo";
@@ -351,6 +364,48 @@ export function ChatWorkspace({
     useState<DocumentOpenPayload | null>(null);
   const [editingMessage, setEditingMessage] =
     useState<SerializedMessage | null>(null);
+  const isClient = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
+
+  function formatLocalMessageTime(
+    iso: string | null | undefined,
+    fallback: string
+  ): string {
+    if (!isClient || !iso) return fallback;
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) return fallback;
+    return parsed.toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+
+  function formatLocalThreadTime(
+    iso: string | null | undefined,
+    fallback: string
+  ): string {
+    if (!isClient || !iso) return fallback;
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) return fallback;
+    const now = new Date();
+    const sameDay =
+      parsed.getFullYear() === now.getFullYear() &&
+      parsed.getMonth() === now.getMonth() &&
+      parsed.getDate() === now.getDate();
+    if (sameDay) {
+      return parsed.toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+      });
+    }
+    return parsed.toLocaleDateString([], {
+      month: "short",
+      day: "numeric",
+    });
+  }
   const [deleteTargetMsg, setDeleteTargetMsg] =
     useState<SerializedMessage | null>(null);
   const [messageMenu, setMessageMenu] = useState<{
@@ -798,6 +853,20 @@ export function ChatWorkspace({
     webrtcSignalRef.current = handleWebRtcSignal;
   }, [handleWebRtcSignal]);
 
+  const pendingAutoAcceptRef = useRef<{
+    callerId?: string;
+    conversationId?: string;
+  } | null>(null);
+
+  const acknowledgeDelivered = useCallback((conversationId?: string) => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    void fetch("/api/chat/delivered", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(conversationId ? { conversationId } : {}),
+    }).catch(() => {});
+  }, []);
+
   const checkPendingCall = useCallback(async () => {
     try {
       const res = await fetch("/api/chat/calls/pending", { cache: "no-store" });
@@ -812,6 +881,64 @@ export function ChatWorkspace({
   }, [handleWebRtcSignal]);
 
   useEffect(() => {
+    const consumePendingCallAction = (detail?: {
+      action?: string;
+      callerId?: string;
+      conversationId?: string;
+    }) => {
+      const actionData = detail ?? window.__hieePendingCallAction;
+      if (actionData?.action === "accept") {
+        pendingAutoAcceptRef.current = {
+          callerId: actionData.callerId || undefined,
+          conversationId: actionData.conversationId || undefined,
+        };
+        window.__hieePendingCallAction = undefined;
+        void checkPendingCall();
+      }
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("callAction") === "accept") {
+      consumePendingCallAction({
+        action: "accept",
+        callerId: params.get("callerId") || undefined,
+        conversationId: params.get("conversationId") || undefined,
+      });
+      params.delete("callAction");
+      params.delete("callerId");
+      params.delete("conversationId");
+      const cleanQs = params.toString();
+      const nextUrl = cleanQs
+        ? `${window.location.pathname}?${cleanQs}`
+        : window.location.pathname;
+      window.history.replaceState(window.history.state, "", nextUrl);
+    } else {
+      consumePendingCallAction();
+    }
+
+    const handleCallActionEvent = (event: Event) => {
+      const custom = event as CustomEvent<{
+        action?: string;
+        callerId?: string;
+        conversationId?: string;
+      }>;
+      consumePendingCallAction(custom.detail);
+    };
+    window.addEventListener("hiee-call-action", handleCallActionEvent);
+
+    const handleSwMessage = (event: MessageEvent) => {
+      const payload = event.data as {
+        type?: string;
+        action?: string;
+        callerId?: string;
+        conversationId?: string;
+      } | null;
+      if (payload?.type === "hiee-call-action" && payload.action === "accept") {
+        consumePendingCallAction(payload);
+      }
+    };
+    navigator.serviceWorker?.addEventListener("message", handleSwMessage);
+
     let cleanupPush: (() => void) | undefined;
     void registerPushNotifications(() => {
       void checkPendingCall();
@@ -820,19 +947,31 @@ export function ChatWorkspace({
     });
 
     void checkPendingCall();
+    acknowledgeDelivered();
 
+    const handleOnline = () => {
+      acknowledgeDelivered();
+      void checkPendingCall();
+    };
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
+        acknowledgeDelivered();
         void checkPendingCall();
       }
     };
+    window.addEventListener("online", handleOnline);
     document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
+      window.removeEventListener("hiee-call-action", handleCallActionEvent);
+      navigator.serviceWorker?.removeEventListener("message", handleSwMessage);
+      window.removeEventListener("online", handleOnline);
       document.removeEventListener("visibilitychange", handleVisibility);
       cleanupPush?.();
     };
-  }, [checkPendingCall]);
+  }, [acknowledgeDelivered, checkPendingCall]);
+
+  const acceptIncomingCall = webrtc.acceptCall;
 
   // Play outgoing caller tune or incoming call ringtone + phone notification
   useEffect(() => {
@@ -842,9 +981,21 @@ export function ChatWorkspace({
     }
 
     if (webrtc.status === "incoming" && webrtc.peer) {
+      const pendingAccept = pendingAutoAcceptRef.current;
+      if (
+        pendingAccept &&
+        (!pendingAccept.callerId || pendingAccept.callerId === webrtc.peer.id)
+      ) {
+        pendingAutoAcceptRef.current = null;
+        void acceptIncomingCall();
+        return;
+      }
+
       notifyIncomingCall({
         callerName: webrtc.peer.name,
         callType: webrtc.callType,
+        conversationId: webrtc.peer.conversationId,
+        callerId: webrtc.peer.id,
       });
       const stopRingtone = soundEnabled ? startCallRingtone() : undefined;
       return () => {
@@ -854,7 +1005,13 @@ export function ChatWorkspace({
     }
 
     cancelIncomingCallNotification();
-  }, [webrtc.status, webrtc.peer, webrtc.callType, soundEnabled]);
+  }, [
+    webrtc.status,
+    webrtc.peer,
+    webrtc.callType,
+    acceptIncomingCall,
+    soundEnabled,
+  ]);
 
   const activeThread =
     threads.find((t) => t.id === selectedId) ?? threads[0] ?? null;
@@ -1005,8 +1162,12 @@ export function ChatWorkspace({
         });
 
         const isViewing = selectedIdRef.current === conversationId;
-        if (isViewing && message.sender === "them") {
-          void loadMessages(conversationId, true);
+        if (message.sender === "them") {
+          if (isViewing) {
+            void loadMessages(conversationId, true);
+          } else {
+            acknowledgeDelivered(conversationId);
+          }
         }
 
         if (
@@ -1040,8 +1201,10 @@ export function ChatWorkspace({
                 ...t,
                 lastMessageText: message.text,
                 lastMessageSenderIsMe: message.sender === "me",
+                lastMessageDelivered: Boolean(message.delivered || message.read),
                 lastMessageRead: message.read,
                 lastMessageTime: message.time,
+                lastMessageCreatedAt: message.createdAt,
                 updatedAt: message.createdAt,
                 unreadCount:
                   message.sender === "them" && !isViewing
@@ -1186,6 +1349,29 @@ export function ChatWorkspace({
 
     inboxChannel.on(
       "broadcast",
+      { event: "chat:messages-delivered" },
+      ({ payload: rawPayload }) => {
+        const payload = rawPayload as { conversationId: string };
+        if (!payload?.conversationId) return;
+
+        setMessagesByThread((prev) => ({
+          ...prev,
+          [payload.conversationId]: (prev[payload.conversationId] ?? []).map(
+            (m) => (m.sender === "me" ? { ...m, delivered: true } : m)
+          ),
+        }));
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === payload.conversationId
+              ? { ...t, lastMessageDelivered: true }
+              : t
+          )
+        );
+      }
+    );
+
+    inboxChannel.on(
+      "broadcast",
       { event: "chat:messages-read" },
       ({ payload: rawPayload }) => {
         const payload = rawPayload as { conversationId: string };
@@ -1194,13 +1380,16 @@ export function ChatWorkspace({
         setMessagesByThread((prev) => ({
           ...prev,
           [payload.conversationId]: (prev[payload.conversationId] ?? []).map(
-            (m) => (m.sender === "me" ? { ...m, read: true } : m)
+            (m) =>
+              m.sender === "me"
+                ? { ...m, delivered: true, read: true }
+                : m
           ),
         }));
         setThreads((prev) =>
           prev.map((t) =>
             t.id === payload.conversationId
-              ? { ...t, lastMessageRead: true }
+              ? { ...t, lastMessageDelivered: true, lastMessageRead: true }
               : t
           )
         );
@@ -1283,7 +1472,11 @@ export function ChatWorkspace({
     }
 
     inboxChannel.subscribe((status) => {
-      setSocketConnected(status === "SUBSCRIBED");
+      const subscribed = status === "SUBSCRIBED";
+      setSocketConnected(subscribed);
+      if (subscribed) {
+        acknowledgeDelivered();
+      }
     });
 
     presenceChannel.on("presence", { event: "sync" }, () => {
@@ -1329,7 +1522,7 @@ export function ChatWorkspace({
       void supabase.removeChannel(presenceChannel);
       supabaseRef.current = null;
     };
-  }, [loadMessages, refreshThreads, user.id]);
+  }, [acknowledgeDelivered, loadMessages, refreshThreads, user.id]);
 
   useEffect(() => {
     if (socketConnected) return;
@@ -1553,6 +1746,7 @@ export function ChatWorkspace({
       text: optimisticText,
       time: optimisticTime,
       createdAt: optimisticIso,
+      delivered: targetThread.isSelf,
       read: targetThread.isSelf,
       reactions: [],
       attachmentLabel: attachment?.attachmentLabel ?? null,
@@ -1583,8 +1777,10 @@ export function ChatWorkspace({
             ...t,
             lastMessageText: optimisticText,
             lastMessageSenderIsMe: true,
+            lastMessageDelivered: targetThread.isSelf,
             lastMessageRead: targetThread.isSelf,
             lastMessageTime: optimisticTime,
+            lastMessageCreatedAt: optimisticIso,
             updatedAt: optimisticIso,
           }
           : t
@@ -1639,8 +1835,10 @@ export function ChatWorkspace({
               ...t,
               lastMessageText: saved.text,
               lastMessageSenderIsMe: true,
+              lastMessageDelivered: Boolean(saved.delivered || saved.read),
               lastMessageRead: saved.read,
               lastMessageTime: saved.time,
+              lastMessageCreatedAt: saved.createdAt,
               updatedAt: saved.createdAt,
             }
             : t
@@ -3698,7 +3896,10 @@ export function ChatWorkspace({
                             {thread.name}
                           </span>
                           <span className="shrink-0 text-[11px] text-[var(--chat-text-faint)]">
-                            {thread.lastMessageTime}
+                            {formatLocalThreadTime(
+                              thread.lastMessageCreatedAt ?? thread.updatedAt,
+                              thread.lastMessageTime
+                            )}
                           </span>
                         </div>
 
@@ -3720,7 +3921,10 @@ export function ChatWorkspace({
                                     : "text-[var(--chat-text-faint)]"
                                     }`}
                                 >
-                                  ✓✓
+                                  {thread.lastMessageRead ||
+                                  thread.lastMessageDelivered
+                                    ? "✓✓"
+                                    : "✓"}
                                 </span>
                               )}
                             <span className="truncate">
@@ -4625,15 +4829,21 @@ export function ChatWorkspace({
                                         Edited
                                       </span>
                                     )}
-                                    <span>{msg.time}</span>
+                                    <span>
+                                      {formatLocalMessageTime(
+                                        msg.createdAt,
+                                        msg.time
+                                      )}
+                                    </span>
                                     {isMe && (
                                       <span
                                         className={`font-bold ${msg.read ? "text-[#53BDEB]" : "opacity-75"
                                           }`}
                                       >
-                                        {msg.id.startsWith("temp_")
-                                          ? "✓"
-                                          : "✓✓"}
+                                        {!msg.id.startsWith("temp_") &&
+                                        (msg.read || msg.delivered)
+                                          ? "✓✓"
+                                          : "✓"}
                                       </span>
                                     )}
                                   </div>
@@ -4706,7 +4916,10 @@ export function ChatWorkspace({
                                         }}
                                         className="ml-auto text-[10px]"
                                       >
-                                        {msg.time}
+                                        {formatLocalMessageTime(
+                                          msg.createdAt,
+                                          msg.time
+                                        )}
                                       </span>
                                     </div>
                                   ) : msg.attachmentType === "audio" &&
@@ -4725,7 +4938,12 @@ export function ChatWorkspace({
                                         }}
                                         className="mt-1 flex items-center justify-end gap-1.5 text-[10px]"
                                       >
-                                        <span>{msg.time}</span>
+                                        <span>
+                                          {formatLocalMessageTime(
+                                            msg.createdAt,
+                                            msg.time
+                                          )}
+                                        </span>
                                         {isMe && (
                                           <span
                                             className={`font-bold ${msg.read
@@ -4733,9 +4951,10 @@ export function ChatWorkspace({
                                               : "opacity-80"
                                               }`}
                                           >
-                                            {msg.id.startsWith("temp_")
-                                              ? "✓"
-                                              : "✓✓"}
+                                            {!msg.id.startsWith("temp_") &&
+                                            (msg.read || msg.delivered)
+                                              ? "✓✓"
+                                              : "✓"}
                                           </span>
                                         )}
                                       </div>
@@ -4756,7 +4975,12 @@ export function ChatWorkspace({
                                             Edited
                                           </span>
                                         )}
-                                        <span>{msg.time}</span>
+                                        <span>
+                                          {formatLocalMessageTime(
+                                            msg.createdAt,
+                                            msg.time
+                                          )}
+                                        </span>
                                         {isMe && (
                                           <span
                                             className={`font-bold ${msg.read
@@ -4764,9 +4988,10 @@ export function ChatWorkspace({
                                               : "opacity-75"
                                               }`}
                                           >
-                                            {msg.id.startsWith("temp_")
-                                              ? "✓"
-                                              : "✓✓"}
+                                            {!msg.id.startsWith("temp_") &&
+                                            (msg.read || msg.delivered)
+                                              ? "✓✓"
+                                              : "✓"}
                                           </span>
                                         )}
                                       </span>
