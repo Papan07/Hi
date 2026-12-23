@@ -73,6 +73,15 @@ export async function PATCH(request: Request) {
     if (body?.language !== undefined) {
       existingObj.language = normalizeLanguage(body.language);
     }
+    if (Array.isArray(body?.archivedThreadIds)) {
+      existingObj.archivedThreadIds = Array.from(
+        new Set(
+          body.archivedThreadIds.filter(
+            (id): id is string => typeof id === "string"
+          )
+        )
+      );
+    }
 
     const updated = await prisma.user.update({
       where: { id: currentUser.id },

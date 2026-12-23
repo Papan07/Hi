@@ -7,6 +7,7 @@ export interface ChatSettingsData {
   autoDownloadVideos: AutoDownloadOption;
   keepChatsArchived: boolean;
   language: AppLanguageOption;
+  archivedThreadIds?: string[];
 }
 
 export const AUTO_DOWNLOAD_OPTIONS: AutoDownloadOption[] = [
@@ -54,7 +55,7 @@ export function parseChatSettings(raw: unknown): ChatSettingsData {
     return { ...DEFAULT_CHAT_SETTINGS };
   }
   const obj = raw as Record<string, unknown>;
-  return {
+  const parsed: ChatSettingsData = {
     enterKeySends:
       typeof obj.enterKeySends === "boolean" ? obj.enterKeySends : true,
     autoDownloadPhotos: normalizeAutoDownload(obj.autoDownloadPhotos),
@@ -65,6 +66,16 @@ export function parseChatSettings(raw: unknown): ChatSettingsData {
         : true,
     language: normalizeLanguage(obj.language),
   };
+  if (Array.isArray(obj.archivedThreadIds)) {
+    parsed.archivedThreadIds = Array.from(
+      new Set(
+        obj.archivedThreadIds.filter(
+          (id): id is string => typeof id === "string"
+        )
+      )
+    );
+  }
+  return parsed;
 }
 
 interface NetworkInformationLike {

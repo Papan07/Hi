@@ -422,7 +422,7 @@ export function ChatWorkspace({
   const [editingMessage, setEditingMessage] =
     useState<SerializedMessage | null>(null);
   const isClient = useSyncExternalStore(
-    () => () => {},
+    () => () => { },
     () => true,
     () => false
   );
@@ -547,35 +547,37 @@ export function ChatWorkspace({
   const threadLongPressTimerRef = useRef<number | null>(null);
   const threadLongPressFiredRef = useRef(false);
   const threadTouchOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const threadMenuOpenedAtRef = useRef(0);
+  const lastThreadLongPressAtRef = useRef(0);
   const pressingClearTimerRef = useRef<number | null>(null);
   const openThreadTimerRef = useRef<number | null>(null);
 
   const canGoBackInApp = Boolean(
     lightboxImageUrl ||
-      viewingDocument ||
-      cameraOpen ||
-      pendingMediaFile ||
-      profilePhotoOpen ||
-      mobileSaveContactOpen ||
-      newChatOpen ||
-      threadConfirmAction ||
-      threadMenu ||
-      messageMenu ||
-      deleteTargetMsg ||
-      activeModal ||
-      emojiMenuOpen ||
-      actionMsgId ||
-      reactingMsgId ||
-      editingNote ||
-      mobileStatusAddStep ||
-      showMobileStatusViewer ||
-      showMobileAddContact ||
-      showMobileSettingsDetail ||
-      showMobileCallsDetail ||
-      mobileProfileTarget ||
-      hieeAiOpen ||
-      mobileShowChat ||
-      navSection !== "chats"
+    viewingDocument ||
+    cameraOpen ||
+    pendingMediaFile ||
+    profilePhotoOpen ||
+    mobileSaveContactOpen ||
+    newChatOpen ||
+    threadConfirmAction ||
+    threadMenu ||
+    messageMenu ||
+    deleteTargetMsg ||
+    activeModal ||
+    emojiMenuOpen ||
+    actionMsgId ||
+    reactingMsgId ||
+    editingNote ||
+    mobileStatusAddStep ||
+    showMobileStatusViewer ||
+    showMobileAddContact ||
+    showMobileSettingsDetail ||
+    showMobileCallsDetail ||
+    mobileProfileTarget ||
+    hieeAiOpen ||
+    mobileShowChat ||
+    navSection !== "chats"
   );
 
   const handleInAppBack = useCallback((): boolean => {
@@ -909,7 +911,7 @@ export function ChatWorkspace({
             setShowOnlineStatus(false);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
 
       void fetch("/api/auth/notifications", { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
@@ -918,7 +920,7 @@ export function ChatWorkspace({
           setNotificationSettings(data.notifications);
           setSoundEnabled(data.notifications.messageNotifications);
         })
-        .catch(() => {});
+        .catch(() => { });
 
       void fetch("/api/auth/chats", { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
@@ -926,8 +928,11 @@ export function ChatWorkspace({
           if (!data?.chatSettings) return;
           setChatSettings(data.chatSettings);
           setEnterKeySends(data.chatSettings.enterKeySends);
+          if (Array.isArray(data.chatSettings.archivedThreadIds)) {
+            setArchivedThreadIds(new Set(data.chatSettings.archivedThreadIds));
+          }
         })
-        .catch(() => {});
+        .catch(() => { });
 
       void fetch("/api/auth/appearance", { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
@@ -937,7 +942,7 @@ export function ChatWorkspace({
           setChatTextSize(data.appearance.textSize);
           setBubbleStyle(data.appearance.bubbleStyle);
         })
-        .catch(() => {});
+        .catch(() => { });
     });
   }, []);
 
@@ -1424,7 +1429,7 @@ export function ChatWorkspace({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(conversationId ? { conversationId } : {}),
-    }).catch(() => {});
+    }).catch(() => { });
   }, []);
 
   const loadStatuses = useCallback(async () => {
@@ -1466,7 +1471,7 @@ export function ChatWorkspace({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ statusIds: [statusId] }),
-      }).catch(() => {});
+      }).catch(() => { });
     },
     []
   );
@@ -1634,7 +1639,9 @@ export function ChatWorkspace({
   ]);
 
   const activeThread =
-    threads.find((t) => t.id === selectedId) ?? threads[0] ?? null;
+    threads.find((t) => t.id === selectedId) ??
+    threads.find((t) => !archivedThreadIds.has(t.id)) ??
+    null;
   const activeMessages = activeThread
     ? messagesByThread[activeThread.id] ?? []
     : [];
@@ -1904,12 +1911,18 @@ export function ChatWorkspace({
           archivedThreadIdsRef.current.has(conversationId) &&
           !chatSettingsRef.current.keepChatsArchived
         ) {
-          setArchivedThreadIds((prev) => {
-            if (!prev.has(conversationId)) return prev;
-            const next = new Set(prev);
-            next.delete(conversationId);
-            return next;
-          });
+          const nextArchived = new Set(archivedThreadIdsRef.current);
+          if (nextArchived.delete(conversationId)) {
+            archivedThreadIdsRef.current = nextArchived;
+            setArchivedThreadIds(nextArchived);
+            void fetch("/api/auth/chats", {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                archivedThreadIds: Array.from(nextArchived),
+              }),
+            }).catch(() => {});
+          }
         }
 
         setThreads((prev) => {
@@ -3106,6 +3119,44 @@ export function ChatWorkspace({
     setMessageMenu({ msg, x: Math.max(12, x), y: Math.max(12, y) });
   }
 
+  function persistArchivedThreadIds(nextSet: Set<string>) {
+    archivedThreadIdsRef.current = nextSet;
+    setArchivedThreadIds(nextSet);
+    void fetch("/api/auth/chats", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ archivedThreadIds: Array.from(nextSet) }),
+    }).catch(() => {});
+  }
+
+  function toggleArchiveThread(threadId: string) {
+    const currentlyArchived = archivedThreadIdsRef.current.has(threadId);
+    const next = new Set(archivedThreadIdsRef.current);
+    if (currentlyArchived) {
+      next.delete(threadId);
+    } else {
+      next.add(threadId);
+    }
+    persistArchivedThreadIds(next);
+
+    if (!currentlyArchived && selectedIdRef.current === threadId) {
+      const nextThread = threads.find(
+        (t) => t.id !== threadId && !next.has(t.id)
+      );
+      setSelectedId(nextThread?.id ?? null);
+      setMobileShowChat(false);
+    } else if (
+      currentlyArchived &&
+      activeTab === "archived" &&
+      selectedIdRef.current === threadId
+    ) {
+      const nextArchived = threads.find(
+        (t) => t.id !== threadId && next.has(t.id)
+      );
+      setSelectedId(nextArchived?.id ?? null);
+    }
+  }
+
   function clearThreadLongPressTimer(clearPressImmediately = true) {
     if (threadLongPressTimerRef.current !== null) {
       window.clearTimeout(threadLongPressTimerRef.current);
@@ -3131,8 +3182,33 @@ export function ChatWorkspace({
     }, delayMs);
   }
 
+  function openThreadMenuAt(
+    thread: SerializedThread,
+    clientX?: number,
+    clientY?: number
+  ) {
+    threadMenuOpenedAtRef.current = getCurrentTimestampMs();
+    if (
+      typeof window !== "undefined" &&
+      window.innerWidth >= 768 &&
+      clientX !== undefined &&
+      clientY !== undefined
+    ) {
+      const menuWidth = 220;
+      const menuHeight = 230;
+      const x = Math.min(clientX, window.innerWidth - menuWidth - 12);
+      const y = Math.min(clientY, window.innerHeight - menuHeight - 12);
+      setThreadMenu({ thread, x: Math.max(12, x), y: Math.max(12, y) });
+      return;
+    }
+    setThreadMenu({ thread });
+  }
+
   function handleThreadRowClick(thread: SerializedThread) {
-    if (threadLongPressFiredRef.current) {
+    if (
+      threadLongPressFiredRef.current ||
+      getCurrentTimestampMs() - lastThreadLongPressAtRef.current < 600
+    ) {
       threadLongPressFiredRef.current = false;
       setPressingThreadId(null);
       return;
@@ -3154,41 +3230,73 @@ export function ChatWorkspace({
     selectThread(thread.id);
   }
 
-  function startThreadLongPress(
+  function beginThreadLongPress(
     thread: SerializedThread,
-    event: React.TouchEvent<HTMLButtonElement>
+    clientX: number,
+    clientY: number
   ) {
     clearThreadLongPressTimer();
     threadLongPressFiredRef.current = false;
     setPressingThreadId(thread.id);
-    const touch = event.touches[0];
-    if (touch) {
-      threadTouchOriginRef.current = { x: touch.clientX, y: touch.clientY };
-    }
+    threadTouchOriginRef.current = { x: clientX, y: clientY };
     threadLongPressTimerRef.current = window.setTimeout(() => {
       threadLongPressTimerRef.current = null;
       threadLongPressFiredRef.current = true;
-      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      lastThreadLongPressAtRef.current = getCurrentTimestampMs();
+      setPressingThreadId(null);
+      if (typeof window !== "undefined") {
+        window.getSelection?.()?.removeAllRanges();
+      }
+      if (
+        typeof navigator !== "undefined" &&
+        typeof navigator.vibrate === "function"
+      ) {
         try {
           navigator.vibrate(25);
         } catch {
           // Ignore vibration errors.
         }
       }
-      setThreadMenu({ thread });
+      openThreadMenuAt(thread, clientX, clientY);
     }, 450);
   }
 
-  function handleThreadTouchMove(event: React.TouchEvent<HTMLButtonElement>) {
-    const origin = threadTouchOriginRef.current;
+  function startThreadLongPress(
+    thread: SerializedThread,
+    event: React.TouchEvent<HTMLButtonElement>
+  ) {
+    if (event.touches.length !== 1) return;
     const touch = event.touches[0];
-    if (!origin || !touch) return;
+    beginThreadLongPress(thread, touch.clientX, touch.clientY);
+  }
+
+  function startThreadMousePress(
+    thread: SerializedThread,
+    event: React.MouseEvent<HTMLButtonElement>
+  ) {
+    if (event.button !== 0) return;
+    beginThreadLongPress(thread, event.clientX, event.clientY);
+  }
+
+  function handleThreadMoveCheck(clientX: number, clientY: number) {
+    const origin = threadTouchOriginRef.current;
+    if (!origin) return;
     if (
-      Math.abs(touch.clientX - origin.x) > 10 ||
-      Math.abs(touch.clientY - origin.y) > 10
+      Math.abs(clientX - origin.x) > 10 ||
+      Math.abs(clientY - origin.y) > 10
     ) {
       clearThreadLongPressTimer();
     }
+  }
+
+  function handleThreadTouchMove(event: React.TouchEvent<HTMLButtonElement>) {
+    const touch = event.touches[0];
+    if (!touch) return;
+    handleThreadMoveCheck(touch.clientX, touch.clientY);
+  }
+
+  function handleThreadMouseMove(event: React.MouseEvent<HTMLButtonElement>) {
+    handleThreadMoveCheck(event.clientX, event.clientY);
   }
 
   function openThreadContextMenu(
@@ -3198,25 +3306,13 @@ export function ChatWorkspace({
     event.preventDefault();
     event.stopPropagation();
     clearThreadLongPressTimer();
-    if (threadLongPressFiredRef.current) {
-      threadLongPressFiredRef.current = false;
+    if (
+      threadLongPressFiredRef.current ||
+      getCurrentTimestampMs() - lastThreadLongPressAtRef.current < 600
+    ) {
       return;
     }
-    if (typeof window !== "undefined" && window.innerWidth < 768) {
-      setThreadMenu({ thread });
-      return;
-    }
-    const menuWidth = 210;
-    const menuHeight = 165;
-    const x =
-      typeof window !== "undefined"
-        ? Math.min(event.clientX, window.innerWidth - menuWidth - 12)
-        : event.clientX;
-    const y =
-      typeof window !== "undefined"
-        ? Math.min(event.clientY, window.innerHeight - menuHeight - 12)
-        : event.clientY;
-    setThreadMenu({ thread, x: Math.max(12, x), y: Math.max(12, y) });
+    openThreadMenuAt(thread, event.clientX, event.clientY);
   }
 
   async function handleConfirmThreadAction() {
@@ -3241,9 +3337,9 @@ export function ChatWorkspace({
       if (!response.ok) {
         throw new Error(
           data.error ||
-            (mode === "clear"
-              ? "Could not clear chat."
-              : "Could not delete chat.")
+          (mode === "clear"
+            ? "Could not clear chat."
+            : "Could not delete chat.")
         );
       }
 
@@ -3274,10 +3370,18 @@ export function ChatWorkspace({
           )
         );
       } else {
+        if (archivedThreadIdsRef.current.has(target.id)) {
+          const nextArchived = new Set(archivedThreadIdsRef.current);
+          nextArchived.delete(target.id);
+          persistArchivedThreadIds(nextArchived);
+        }
         setThreads((prev) => {
           const next = prev.filter((t) => t.id !== target.id);
           if (selectedId === target.id) {
-            setSelectedId(next[0]?.id ?? null);
+            const nextUnarchived = next.find(
+              (t) => !archivedThreadIdsRef.current.has(t.id)
+            );
+            setSelectedId(nextUnarchived?.id ?? null);
             setMobileShowChat(false);
           }
           return next;
@@ -3579,18 +3683,14 @@ export function ChatWorkspace({
 
   const activeThreads = threads.filter((t) => !archivedThreadIds.has(t.id));
   const archivedThreadsList = threads.filter((t) => archivedThreadIds.has(t.id));
-  const archivedUnreadCount = archivedThreadsList.reduce(
-    (acc, t) => acc + t.unreadCount,
-    0
-  );
   const totalUnread = activeThreads.reduce((acc, t) => acc + t.unreadCount, 0);
   const directThreads = activeThreads.filter((t) => !t.isSelf);
   const chatStrings = getChatStrings(chatSettings.language);
   const isThreadPeerOnline = activeThread
     ? activeThread.isSelf ||
-      (!blockedThreadIds.has(activeThread.id) &&
-        !activeThread.blockedByPeer &&
-        onlineUserIds.has(activeThread.peerId))
+    (!blockedThreadIds.has(activeThread.id) &&
+      !activeThread.blockedByPeer &&
+      onlineUserIds.has(activeThread.peerId))
     : false;
   const isThreadPeerTyping = activeThread
     ? Boolean(typingByThread[activeThread.id])
@@ -3867,9 +3967,8 @@ export function ChatWorkspace({
     <div
       ref={setWorkspaceEl}
       style={appThemeStyle}
-      className={`flex h-[100dvh] w-full overflow-hidden bg-[var(--chat-bg)] text-[var(--chat-text)] transition-colors duration-200 md:gap-3 md:p-3 lg:gap-4 lg:p-4 ${
-        appearanceSettings.reduceMotion ? "hiee-reduce-motion" : ""
-      }`}
+      className={`flex h-[100dvh] w-full overflow-hidden bg-[var(--chat-bg)] text-[var(--chat-text)] transition-colors duration-200 md:gap-3 md:p-3 lg:gap-4 lg:p-4 ${appearanceSettings.reduceMotion ? "hiee-reduce-motion" : ""
+        }`}
     >
       {/* WebRTC Audio/Video Call Modal + Incoming Call Banner */}
       <WebRtcCallOverlay
@@ -4261,7 +4360,7 @@ export function ChatWorkspace({
             setActiveTab("archived");
             setMobileShowChat(false);
           }}
-          onUnarchiveAllChats={() => setArchivedThreadIds(new Set())}
+          onUnarchiveAllChats={() => persistArchivedThreadIds(new Set())}
           onExportChatsBackup={handleExportChatsBackup}
           chatTextSize={chatTextSize}
           onChangeChatTextSize={(size) =>
@@ -4451,104 +4550,43 @@ export function ChatWorkspace({
               </div>
             )}
 
-            {/* Filter Pill Chips (3 clean pills matching mockup) */}
+            {/* Filter Pill Chips */}
             {navSection !== "calls" && navSection !== "updates" && (
-              <div className="relative z-10 flex items-center gap-2 overflow-x-auto px-4 pt-0.5 pb-4 sm:gap-2.5">
-                {activeTab === "archived" ? (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("all")}
-                    className="flex items-center gap-2 rounded-full bg-[var(--chat-surface-strong)] px-3.5 py-2 text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 24 24"
-                      className="h-3.5 w-3.5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+              <div className="relative z-10 flex items-center gap-1.5 overflow-x-auto px-4 pt-0.5 pb-4 sm:gap-2">
+                {(
+                  [
+                    { id: "all", label: `All ${activeThreads.length}` },
+                    { id: "people", label: `Direct ${directThreads.length}` },
+                    {
+                      id: "unread",
+                      label: totalUnread > 0 ? `Unread ${totalUnread}` : "Unread 0",
+                    },
+                    {
+                      id: "archived",
+                      label: `Archive ${archivedThreadsList.length}`,
+                    },
+                  ] as const
+                ).map((chip) => {
+                  const active = activeTab === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setActiveTab(chip.id)}
+                      className={`shrink-0 rounded-full px-3.5 py-2 text-xs font-semibold transition ${active
+                        ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)] shadow-xs"
+                        : "bg-[var(--chat-surface)] text-[var(--chat-text)] hover:bg-[var(--chat-surface-hover)]"
+                        }`}
                     >
-                      <polyline points="15 18 9 12 15 6" />
-                    </svg>
-                    <span>
-                      {chatStrings.backToChats} · {chatStrings.archivedLabel} ({archivedThreadsList.length})
-                    </span>
-                  </button>
-                ) : (
-                  (
-                    [
-                      { id: "all", label: `All ${activeThreads.length}` },
-                      { id: "people", label: `Direct ${directThreads.length}` },
-                      {
-                        id: "unread",
-                        label: totalUnread > 0 ? `Unread ${totalUnread}` : "Unread 0",
-                      },
-                    ] as const
-                  ).map((chip) => {
-                    const active = activeTab === chip.id;
-                    return (
-                      <button
-                        key={chip.id}
-                        type="button"
-                        onClick={() => setActiveTab(chip.id)}
-                        className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition ${active
-                          ? "bg-[var(--chat-pill-bg)] text-[var(--chat-pill-text)] shadow-xs"
-                          : "bg-[var(--chat-surface)] text-[var(--chat-text)] hover:bg-[var(--chat-surface-hover)]"
-                          }`}
-                      >
-                        {chip.label}
-                      </button>
-                    );
-                  })
-                )}
+                      {chip.label}
+                    </button>
+                  );
+                })}
               </div>
             )}
 
-            {/* Archived Chats Quick Banner */}
-            {navSection === "chats" &&
-              activeTab !== "archived" &&
-              !searchQuery.trim() &&
-              archivedThreadsList.length > 0 && (
-                <div className="relative z-10 px-4 pb-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("archived")}
-                    className="flex w-full items-center justify-between rounded-2xl bg-[var(--chat-surface)] px-3.5 py-2.5 text-left transition hover:bg-[var(--chat-surface-hover)]"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--chat-accent-soft)] text-[var(--chat-accent)]">
-                        <svg
-                          aria-hidden="true"
-                          viewBox="0 0 24 24"
-                          className="h-4 w-4"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <polyline points="21 8 21 21 3 21 3 8" />
-                          <rect x="1" y="3" width="22" height="5" />
-                          <line x1="10" y1="12" x2="14" y2="12" />
-                        </svg>
-                      </span>
-                      <span className="text-sm font-bold text-[var(--chat-text)]">
-                        {chatStrings.archivedLabel}
-                      </span>
-                    </div>
-                    <span className="rounded-full bg-[var(--chat-surface-strong)] px-2.5 py-0.5 text-xs font-bold text-[var(--chat-accent)]">
-                      {archivedUnreadCount > 0
-                        ? `${archivedUnreadCount} unread`
-                        : archivedThreadsList.length}
-                    </span>
-                  </button>
-                </div>
-              )}
-
             {/* Scrollable List Body (Chats / Updates / Calls) */}
-            <div className="relative z-10 flex-1 space-y-1.5 overflow-y-auto px-3.5 pb-24 md:pb-20">
+            <div className="relative z-10 flex-1 space-y-2 overflow-y-auto px-3.5 pb-24 md:space-y-1.5 md:pb-20">
               {navSection === "updates" ? (
                 <div className="space-y-4 p-3">
                   <button
@@ -4709,17 +4747,28 @@ export function ChatWorkspace({
                 </div>
               ) : filteredThreads.length === 0 ? (
                 <div className="px-4 py-12 text-center text-sm text-[var(--chat-text-muted)]">
-                  <p>No conversations here yet.</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewChatError(null);
-                      setNewChatOpen(true);
-                    }}
-                    className="mt-3 rounded-full bg-[var(--chat-accent)] px-4 py-1.5 text-xs font-semibold text-white"
-                  >
-                    Start a new chat
-                  </button>
+                  {activeTab === "archived" ? (
+                    <>
+                      <p>No archived chats yet.</p>
+                      <p className="mt-1.5 text-xs text-[var(--chat-text-faint)]">
+                        Press and hold or right-click any chat to archive it.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p>No conversations here yet.</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewChatError(null);
+                          setNewChatOpen(true);
+                        }}
+                        className="mt-3 rounded-full bg-[var(--chat-accent)] px-4 py-1.5 text-xs font-semibold text-white"
+                      >
+                        Start a new chat
+                      </button>
+                    </>
+                  )}
                 </div>
               ) : (
                 filteredThreads.map((thread) => {
@@ -4737,8 +4786,12 @@ export function ChatWorkspace({
                       key={thread.id}
                       type="button"
                       onClick={() => handleThreadRowClick(thread)}
-                      onMouseDown={() => setPressingThreadId(thread.id)}
-                      onMouseUp={() => scheduleClearPressingThread(140)}
+                      onMouseDown={(e) => startThreadMousePress(thread, e)}
+                      onMouseMove={handleThreadMouseMove}
+                      onMouseUp={() => {
+                        clearThreadLongPressTimer(false);
+                        scheduleClearPressingThread(140);
+                      }}
                       onMouseLeave={() => clearThreadLongPressTimer()}
                       onContextMenu={(e) => openThreadContextMenu(thread, e)}
                       onTouchStart={(e) => startThreadLongPress(thread, e)}
@@ -4749,22 +4802,20 @@ export function ChatWorkspace({
                       }}
                       onTouchCancel={() => clearThreadLongPressTimer()}
                       style={{ WebkitTouchCallout: "none" }}
-                      className={`flex w-full select-none items-center gap-3.5 rounded-[20px] px-3.5 py-3 text-left transition duration-100 ${
-                        isPressing
-                          ? "scale-[0.985] bg-[var(--chat-surface-strong)]"
-                          : isSelected
-                            ? "md:bg-[var(--chat-surface-strong)]"
-                            : "md:hover:bg-[var(--chat-surface)]"
-                      }`}
+                      className={`flex w-full select-none items-center gap-4 rounded-[22px] px-4 py-3.5 text-left transition duration-100 md:gap-3.5 md:rounded-[20px] md:px-3.5 md:py-3 ${isPressing
+                        ? "scale-[0.985] bg-[var(--chat-surface-strong)]"
+                        : isSelected
+                          ? "md:bg-[var(--chat-surface-strong)]"
+                          : "md:hover:bg-[var(--chat-surface)]"
+                        }`}
                     >
                       <div
-                        className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${thread.avatarBg} text-sm font-bold text-[#232234] ${
-                          isPressing
-                            ? "ring-[2.5px] ring-[var(--chat-panel-bg,#FFFFFF)]"
-                            : isSelected
-                              ? "md:ring-[2.5px] md:ring-[var(--chat-panel-bg,#FFFFFF)]"
-                              : ""
-                        }`}
+                        className={`relative flex h-[54px] w-[54px] shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${thread.avatarBg} text-[15px] font-bold text-[#232234] md:h-12 md:w-12 md:text-sm ${isPressing
+                          ? "ring-[2.5px] ring-[var(--chat-panel-bg,#FFFFFF)]"
+                          : isSelected
+                            ? "md:ring-[2.5px] md:ring-[var(--chat-panel-bg,#FFFFFF)]"
+                            : ""
+                          }`}
                       >
                         <AvatarContent
                           avatarUrl={thread.avatarUrl}
@@ -4772,16 +4823,16 @@ export function ChatWorkspace({
                           initials={thread.initials}
                         />
                         {peerOnline && (
-                          <span className="absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[var(--chat-panel-bg,#FFFFFF)] bg-[#36C575]" />
+                          <span className="absolute right-0 bottom-0 h-3.5 w-3.5 rounded-full border-2 border-[var(--chat-panel-bg,#FFFFFF)] bg-[#36C575] md:h-3 md:w-3" />
                         )}
                       </div>
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm font-bold text-[var(--chat-text)]">
+                          <span className="truncate text-[15.5px] font-bold text-[var(--chat-text)] md:text-sm">
                             {thread.name}
                           </span>
-                          <span className="shrink-0 text-[11px] text-[var(--chat-text-faint)]">
+                          <span className="shrink-0 text-xs text-[var(--chat-text-faint)] md:text-[11px]">
                             {formatLocalThreadTime(
                               thread.lastMessageCreatedAt ?? thread.updatedAt,
                               thread.lastMessageTime
@@ -4791,7 +4842,7 @@ export function ChatWorkspace({
 
                         <div className="mt-0.5 flex items-center justify-between gap-2">
                           <p
-                            className={`flex min-w-0 items-center gap-1 truncate text-xs ${peerTyping
+                            className={`flex min-w-0 items-center gap-1 truncate text-[13px] md:text-xs ${peerTyping
                               ? "font-semibold text-[var(--chat-accent-soft)]"
                               : thread.unreadCount > 0
                                 ? "font-semibold text-[var(--chat-text)]"
@@ -4808,7 +4859,7 @@ export function ChatWorkspace({
                                     }`}
                                 >
                                   {thread.lastMessageRead ||
-                                  thread.lastMessageDelivered
+                                    thread.lastMessageDelivered
                                     ? "✓✓"
                                     : "✓"}
                                 </span>
@@ -5101,7 +5152,9 @@ export function ChatWorkspace({
                       isSelfChat={activeThread.isSelf}
                       isMuted={isActiveMuted}
                       isBlocked={isActiveBlocked}
+                      isArchived={archivedThreadIds.has(activeThread.id)}
                       activeThemeId={activeThemeId}
+                      onToggleArchive={() => toggleArchiveThread(activeThread.id)}
                       onClearChat={() =>
                         setThreadConfirmAction({
                           thread: activeThread,
@@ -5316,121 +5369,121 @@ export function ChatWorkspace({
                             onTouchStart={
                               canInteractMsg
                                 ? (e) => {
-                                    if (e.touches.length !== 1) return;
-                                    composerFocusedOnTapRef.current =
-                                      typeof document !== "undefined" &&
-                                      document.activeElement ===
-                                        messageInputRef.current;
-                                    const targetEl = e.target as HTMLElement | null;
-                                    if (
-                                      targetEl?.closest(
-                                        "video, audio, input, textarea"
-                                      )
-                                    ) {
-                                      return;
-                                    }
-                                    startMessageLongPress(msg, e);
-                                    if (!canSwipeReply) return;
-                                    const t = e.touches[0];
-                                    msgSwipeRef.current = {
-                                      msgId: msg.id,
-                                      startX: t.clientX,
-                                      startY: t.clientY,
-                                      locked: null,
-                                      triggered: false,
-                                      offset: 0,
-                                    };
+                                  if (e.touches.length !== 1) return;
+                                  composerFocusedOnTapRef.current =
+                                    typeof document !== "undefined" &&
+                                    document.activeElement ===
+                                    messageInputRef.current;
+                                  const targetEl = e.target as HTMLElement | null;
+                                  if (
+                                    targetEl?.closest(
+                                      "video, audio, input, textarea"
+                                    )
+                                  ) {
+                                    return;
                                   }
+                                  startMessageLongPress(msg, e);
+                                  if (!canSwipeReply) return;
+                                  const t = e.touches[0];
+                                  msgSwipeRef.current = {
+                                    msgId: msg.id,
+                                    startX: t.clientX,
+                                    startY: t.clientY,
+                                    locked: null,
+                                    triggered: false,
+                                    offset: 0,
+                                  };
+                                }
                                 : undefined
                             }
                             onTouchMove={
                               canInteractMsg
                                 ? (e) => {
-                                    handleMessageTouchMoveForLongPress(e);
-                                    if (!canSwipeReply) return;
-                                    const s = msgSwipeRef.current;
-                                    if (!s || s.msgId !== msg.id) return;
-                                    if (e.touches.length !== 1) return;
-                                    const t = e.touches[0];
-                                    const dx = t.clientX - s.startX;
-                                    const dy = t.clientY - s.startY;
-                                    if (!s.locked) {
-                                      if (
-                                        Math.abs(dx) < 8 &&
-                                        Math.abs(dy) < 8
-                                      ) {
-                                        return;
-                                      }
-                                      s.locked =
-                                        Math.abs(dy) >= Math.abs(dx)
-                                          ? "v"
-                                          : "h";
-                                    }
-                                    if (s.locked !== "h") return;
-                                    const clamped = Math.max(
-                                      -64,
-                                      Math.min(64, dx)
-                                    );
-                                    s.offset = clamped;
+                                  handleMessageTouchMoveForLongPress(e);
+                                  if (!canSwipeReply) return;
+                                  const s = msgSwipeRef.current;
+                                  if (!s || s.msgId !== msg.id) return;
+                                  if (e.touches.length !== 1) return;
+                                  const t = e.touches[0];
+                                  const dx = t.clientX - s.startX;
+                                  const dy = t.clientY - s.startY;
+                                  if (!s.locked) {
                                     if (
-                                      Math.abs(clamped) >= 44 &&
-                                      !s.triggered
+                                      Math.abs(dx) < 8 &&
+                                      Math.abs(dy) < 8
                                     ) {
-                                      s.triggered = true;
-                                      if (typeof navigator !== "undefined") {
-                                        navigator.vibrate?.(12);
-                                      }
+                                      return;
                                     }
-                                    setSwipeReply({
-                                      msgId: msg.id,
-                                      offset: clamped,
-                                    });
+                                    s.locked =
+                                      Math.abs(dy) >= Math.abs(dx)
+                                        ? "v"
+                                        : "h";
                                   }
+                                  if (s.locked !== "h") return;
+                                  const clamped = Math.max(
+                                    -64,
+                                    Math.min(64, dx)
+                                  );
+                                  s.offset = clamped;
+                                  if (
+                                    Math.abs(clamped) >= 44 &&
+                                    !s.triggered
+                                  ) {
+                                    s.triggered = true;
+                                    if (typeof navigator !== "undefined") {
+                                      navigator.vibrate?.(12);
+                                    }
+                                  }
+                                  setSwipeReply({
+                                    msgId: msg.id,
+                                    offset: clamped,
+                                  });
+                                }
                                 : undefined
                             }
                             onTouchEnd={
                               canInteractMsg
                                 ? (e) => {
-                                    clearMsgLongPressTimer();
-                                    const s = msgSwipeRef.current;
-                                    const wasHorizontal =
-                                      Boolean(s && s.msgId === msg.id && s.locked === "h");
-                                    const finalOffset =
-                                      s && s.msgId === msg.id ? s.offset : 0;
-                                    msgSwipeRef.current = null;
-                                    setSwipeReply(null);
-                                    if (msgLongPressFiredRef.current) {
-                                      e.preventDefault();
-                                      suppressBubbleClickRef.current = true;
-                                      setTimeout(() => {
-                                        suppressBubbleClickRef.current = false;
-                                        msgLongPressFiredRef.current = false;
-                                      }, 220);
-                                      return;
-                                    }
-                                    if (wasHorizontal) {
-                                      e.preventDefault();
-                                      suppressBubbleClickRef.current = true;
-                                      setTimeout(() => {
-                                        suppressBubbleClickRef.current = false;
-                                      }, 180);
-                                      if (
-                                        canSwipeReply &&
-                                        Math.abs(finalOffset) >= 44
-                                      ) {
-                                        triggerReplyToMessage(msg);
-                                      }
+                                  clearMsgLongPressTimer();
+                                  const s = msgSwipeRef.current;
+                                  const wasHorizontal =
+                                    Boolean(s && s.msgId === msg.id && s.locked === "h");
+                                  const finalOffset =
+                                    s && s.msgId === msg.id ? s.offset : 0;
+                                  msgSwipeRef.current = null;
+                                  setSwipeReply(null);
+                                  if (msgLongPressFiredRef.current) {
+                                    e.preventDefault();
+                                    suppressBubbleClickRef.current = true;
+                                    setTimeout(() => {
+                                      suppressBubbleClickRef.current = false;
+                                      msgLongPressFiredRef.current = false;
+                                    }, 220);
+                                    return;
+                                  }
+                                  if (wasHorizontal) {
+                                    e.preventDefault();
+                                    suppressBubbleClickRef.current = true;
+                                    setTimeout(() => {
+                                      suppressBubbleClickRef.current = false;
+                                    }, 180);
+                                    if (
+                                      canSwipeReply &&
+                                      Math.abs(finalOffset) >= 44
+                                    ) {
+                                      triggerReplyToMessage(msg);
                                     }
                                   }
+                                }
                                 : undefined
                             }
                             onTouchCancel={
                               canInteractMsg
                                 ? () => {
-                                    clearMsgLongPressTimer();
-                                    msgSwipeRef.current = null;
-                                    setSwipeReply(null);
-                                  }
+                                  clearMsgLongPressTimer();
+                                  msgSwipeRef.current = null;
+                                  setSwipeReply(null);
+                                }
                                 : undefined
                             }
                             style={{ WebkitTouchCallout: "none" }}
@@ -5440,13 +5493,11 @@ export function ChatWorkspace({
                             {isSwipingThis && Math.abs(swipeOffset) > 10 && (
                               <div
                                 aria-hidden="true"
-                                className={`pointer-events-none absolute top-1/2 z-10 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border shadow-sm transition-transform ${
-                                  swipeOffset > 0 ? "left-1" : "right-1"
-                                } ${
-                                  swipeReady
+                                className={`pointer-events-none absolute top-1/2 z-10 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border shadow-sm transition-transform ${swipeOffset > 0 ? "left-1" : "right-1"
+                                  } ${swipeReady
                                     ? "scale-110 border-[var(--chat-accent)] bg-[var(--chat-accent)] text-white"
                                     : "scale-95 border-[var(--chat-border)] bg-[var(--chat-surface-strong)] text-[var(--chat-accent-soft)]"
-                                }`}
+                                  }`}
                               >
                                 <svg
                                   viewBox="0 0 24 24"
@@ -5597,11 +5648,10 @@ export function ChatWorkspace({
                                   ? { transform: `translateX(${swipeOffset}px)` }
                                   : undefined
                               }
-                              className={`relative max-w-[82%] sm:max-w-[70%] ${
-                                isSwipingThis
-                                  ? ""
-                                  : "transition-transform duration-150"
-                              }`}
+                              className={`relative max-w-[82%] sm:max-w-[70%] ${isSwipingThis
+                                ? ""
+                                : "transition-transform duration-150"
+                                }`}
                             >
                               {reactingMsgId === msg.id && !isDeleted && (
                                 <div
@@ -5644,7 +5694,7 @@ export function ChatWorkspace({
                                     if (
                                       typeof document !== "undefined" &&
                                       document.activeElement ===
-                                        messageInputRef.current
+                                      messageInputRef.current
                                     ) {
                                       e.preventDefault();
                                     }
@@ -5683,10 +5733,10 @@ export function ChatWorkspace({
                                   {msg.attachmentType === "image" &&
                                     msg.attachmentUrl ? (
                                     msg.sender === "me" ||
-                                    downloadedMediaIds.has(msg.id) ||
-                                    shouldAutoDownloadMedia(
-                                      chatSettings.autoDownloadPhotos
-                                    ) ? (
+                                      downloadedMediaIds.has(msg.id) ||
+                                      shouldAutoDownloadMedia(
+                                        chatSettings.autoDownloadPhotos
+                                      ) ? (
                                       <button
                                         type="button"
                                         onClick={(e) => {
@@ -5750,8 +5800,8 @@ export function ChatWorkspace({
                                               msg.attachmentSize
                                             )
                                               ? ` · ${formatAttachmentBytes(
-                                                  msg.attachmentSize
-                                                )}`
+                                                msg.attachmentSize
+                                              )}`
                                               : ""}
                                           </p>
                                         </div>
@@ -5760,10 +5810,10 @@ export function ChatWorkspace({
                                   ) : msg.attachmentType === "video" &&
                                     msg.attachmentUrl ? (
                                     msg.sender === "me" ||
-                                    downloadedMediaIds.has(msg.id) ||
-                                    shouldAutoDownloadMedia(
-                                      chatSettings.autoDownloadVideos
-                                    ) ? (
+                                      downloadedMediaIds.has(msg.id) ||
+                                      shouldAutoDownloadMedia(
+                                        chatSettings.autoDownloadVideos
+                                      ) ? (
                                       <div
                                         onClick={(e) => e.stopPropagation()}
                                         className="overflow-hidden rounded-[15px] bg-black"
@@ -5813,8 +5863,8 @@ export function ChatWorkspace({
                                               msg.attachmentSize
                                             )
                                               ? ` · ${formatAttachmentBytes(
-                                                  msg.attachmentSize
-                                                )}`
+                                                msg.attachmentSize
+                                              )}`
                                               : ""}
                                           </p>
                                         </div>
@@ -5871,7 +5921,7 @@ export function ChatWorkspace({
                                           }`}
                                       >
                                         {!msg.id.startsWith("temp_") &&
-                                        (msg.read || msg.delivered)
+                                          (msg.read || msg.delivered)
                                           ? "✓✓"
                                           : "✓"}
                                       </span>
@@ -5884,7 +5934,7 @@ export function ChatWorkspace({
                                     if (
                                       typeof document !== "undefined" &&
                                       document.activeElement ===
-                                        messageInputRef.current
+                                      messageInputRef.current
                                     ) {
                                       e.preventDefault();
                                     }
@@ -5982,7 +6032,7 @@ export function ChatWorkspace({
                                               }`}
                                           >
                                             {!msg.id.startsWith("temp_") &&
-                                            (msg.read || msg.delivered)
+                                              (msg.read || msg.delivered)
                                               ? "✓✓"
                                               : "✓"}
                                           </span>
@@ -6065,7 +6115,7 @@ export function ChatWorkspace({
                                                 }`}
                                             >
                                               {!msg.id.startsWith("temp_") &&
-                                              (msg.read || msg.delivered)
+                                                (msg.read || msg.delivered)
                                                 ? "✓✓"
                                                 : "✓"}
                                             </span>
@@ -7032,7 +7082,7 @@ export function ChatWorkspace({
                 </p>
               ) : !hasNewChatSearch ? (
                 !newChatQuery.trim() &&
-                savedContacts.some((sc) => sc.matchedUserId) ? (
+                  savedContacts.some((sc) => sc.matchedUserId) ? (
                   savedContacts
                     .filter((sc): sc is SavedContact & { matchedUserId: string } =>
                       Boolean(sc.matchedUserId)
@@ -7132,10 +7182,15 @@ export function ChatWorkspace({
         }}
       />
 
-      {/* Chat Thread Context Menu (Desktop two-finger/right-click & Mobile long-press) */}
+      {/* Chat Thread Context Menu (Desktop click-press/right-click & Mobile long-press) */}
       {threadMenu && (
         <div
-          onClick={() => setThreadMenu(null)}
+          onClick={() => {
+            if (getCurrentTimestampMs() - threadMenuOpenedAtRef.current < 350) {
+              return;
+            }
+            setThreadMenu(null);
+          }}
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-4 backdrop-blur-[2px] md:block md:bg-transparent md:p-0 md:backdrop-blur-none"
         >
           <div
@@ -7145,7 +7200,7 @@ export function ChatWorkspace({
                 ? { left: threadMenu.x, top: threadMenu.y }
                 : undefined
             }
-            className={`auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg,var(--chat-modal-bg))] p-2 text-[var(--chat-text)] shadow-[0_20px_50px_rgba(0,0,0,0.28)] md:w-[210px] md:rounded-2xl ${
+            className={`auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg,var(--chat-modal-bg))] p-2 text-[var(--chat-text)] shadow-[0_20px_50px_rgba(0,0,0,0.28)] md:w-[220px] md:rounded-2xl ${
               threadMenu.x !== undefined && threadMenu.y !== undefined
                 ? "md:fixed"
                 : "md:mx-auto md:mt-24"
@@ -7170,6 +7225,18 @@ export function ChatWorkspace({
                 }}
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
               >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 text-[var(--chat-accent-soft)]"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
                 <span>Open chat</span>
               </button>
 
@@ -7188,6 +7255,19 @@ export function ChatWorkspace({
                   }}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
                 >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    className="h-4 w-4 text-[var(--chat-accent-soft)]"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                  </svg>
                   <span>
                     {mutedThreadIds.has(threadMenu.thread.id)
                       ? "Unmute notifications"
@@ -7200,24 +7280,25 @@ export function ChatWorkspace({
                 type="button"
                 onClick={() => {
                   const id = threadMenu.thread.id;
-                  const currentlyArchived = archivedThreadIds.has(id);
                   setThreadMenu(null);
-                  setArchivedThreadIds((prev) => {
-                    const next = new Set(prev);
-                    if (currentlyArchived) next.delete(id);
-                    else next.add(id);
-                    return next;
-                  });
-                  if (!currentlyArchived && selectedId === id) {
-                    const nextThread = threads.find(
-                      (t) => t.id !== id && !archivedThreadIds.has(t.id)
-                    );
-                    setSelectedId(nextThread?.id ?? null);
-                    setMobileShowChat(false);
-                  }
+                  toggleArchiveThread(id);
                 }}
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
               >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 text-[var(--chat-accent)]"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="21 8 21 21 3 21 3 8" />
+                  <rect x="1" y="3" width="22" height="5" />
+                  <line x1="10" y1="12" x2="14" y2="12" />
+                </svg>
                 <span>
                   {archivedThreadIds.has(threadMenu.thread.id)
                     ? chatStrings.unarchiveChat
@@ -7234,6 +7315,20 @@ export function ChatWorkspace({
                 }}
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
               >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 text-[var(--chat-accent-soft)]"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M3 6h18" />
+                  <path d="M8 6V4h8v2" />
+                  <path d="M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14" />
+                </svg>
                 <span>
                   {threadMenu.thread.isSelf ? "Clear messages" : "Clear chat"}
                 </span>
@@ -7249,6 +7344,21 @@ export function ChatWorkspace({
                   }}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-bold text-[#D93848] transition hover:bg-red-500/12"
                 >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    className="h-4 w-4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                    <path d="M10 11v6" />
+                    <path d="M14 11v6" />
+                  </svg>
                   <span>Delete chat</span>
                 </button>
               )}
@@ -7334,11 +7444,10 @@ export function ChatWorkspace({
                 ? { left: messageMenu.x, top: messageMenu.y }
                 : undefined
             }
-            className={`auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg,var(--chat-modal-bg))] p-2 text-[var(--chat-text)] shadow-[0_20px_50px_rgba(0,0,0,0.28)] md:w-[225px] md:rounded-2xl ${
-              messageMenu.x !== undefined && messageMenu.y !== undefined
-                ? "md:fixed"
-                : "md:mx-auto md:mt-24"
-            }`}
+            className={`auth-fade-up w-full max-w-sm rounded-3xl border border-[var(--chat-border)] bg-[var(--chat-popover-bg,var(--chat-modal-bg))] p-2 text-[var(--chat-text)] shadow-[0_20px_50px_rgba(0,0,0,0.28)] md:w-[225px] md:rounded-2xl ${messageMenu.x !== undefined && messageMenu.y !== undefined
+              ? "md:fixed"
+              : "md:mx-auto md:mt-24"
+              }`}
           >
             {messageMenu.msg.sender === "me" ? (
               <div className="space-y-0.5">

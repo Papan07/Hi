@@ -81,9 +81,11 @@ interface ChatInsideMenuProps {
   isSelfChat?: boolean;
   isMuted: boolean;
   isBlocked: boolean;
+  isArchived?: boolean;
   activeThemeId: string;
   onViewContact: () => void;
   onToggleMute: () => void;
+  onToggleArchive?: () => void;
   onToggleBlock: () => void;
   onSelectTheme: (themeId: string) => void;
   onReportSubmit: (payload: {
@@ -110,9 +112,11 @@ export function ChatInsideMenu({
   isSelfChat = false,
   isMuted,
   isBlocked,
+  isArchived = false,
   activeThemeId,
   onViewContact,
   onToggleMute,
+  onToggleArchive,
   onToggleBlock,
   onSelectTheme,
   onReportSubmit,
@@ -269,6 +273,35 @@ export function ChatInsideMenu({
               </svg>
               <span className="font-medium">Chat theme</span>
             </button>
+
+            {onToggleArchive && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onToggleArchive();
+                }}
+                className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)]"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 text-[var(--chat-accent-soft)]"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="21 8 21 21 3 21 3 8" />
+                  <rect x="1" y="3" width="22" height="5" />
+                  <line x1="10" y1="12" x2="14" y2="12" />
+                </svg>
+                <span className="font-medium">
+                  {isArchived ? "Unarchive chat" : "Archive chat"}
+                </span>
+              </button>
+            )}
 
             {(onClearChat || (!isSelfChat && onDeleteChat)) && (
               <>
