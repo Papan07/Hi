@@ -8,6 +8,7 @@ declare global {
     HieeNativeBar?: unknown;
     HieeNativeCall?: {
       startCallService?: (peerName: string, callType: string) => void;
+      setSpeakerphoneOn?: (enabled: boolean) => void;
       stopCallService?: () => void;
       clearPendingCallAction?: () => void;
     };
@@ -77,10 +78,12 @@ import {
 } from "@/components/chat/voice-message-player";
 import {
   cancelIncomingCallNotification,
+  closeOngoingCallWebNotification,
   notifyIncomingCall,
   notifyIncomingMessage,
   playMessageNotificationSound,
   requestNotificationPermissionOnce,
+  showOngoingCallWebNotification,
   startCallerTune,
   startCallRingtone,
   unlockAudioContext,
@@ -292,6 +295,8 @@ export function ChatWorkspace({
     null
   );
   const [callLogs, setCallLogs] = useState<CallLogEntry[]>([]);
+  const [callMinimized, setCallMinimized] = useState(false);
+  const [callActive, setCallActive] = useState(false);
   const [mobileProfileTarget, setMobileProfileTarget] = useState<
     "self" | "contact" | null
   >(null);
@@ -516,6 +521,8 @@ export function ChatWorkspace({
   const showOnlineStatusRef = useRef(showOnlineStatus);
   const onlineUserIdsRef = useRef<Set<string>>(new Set([initialUser.id]));
   const selectedIdRef = useRef<string | null>(selectedId);
+  const mobileShowChatRef = useRef<boolean>(mobileShowChat);
+  const navSectionRef = useRef<NavSection>(navSection);
   const soundEnabledRef = useRef(soundEnabled);
   const notificationSettingsRef = useRef(notificationSettings);
   const chatSettingsRef = useRef(chatSettings);
@@ -558,7 +565,8 @@ export function ChatWorkspace({
   const openThreadTimerRef = useRef<number | null>(null);
 
   const canGoBackInApp = Boolean(
-    lightboxImageUrl ||
+    (callActive && !callMinimized) ||
+      lightboxImageUrl ||
     viewingDocument ||
     cameraOpen ||
     pendingMediaFile ||
@@ -586,6 +594,10 @@ export function ChatWorkspace({
   );
 
   const handleInAppBack = useCallback((): boolean => {
+    if (callActive && !callMinimized) {
+      setCallMinimized(true);
+      return true;
+    }
     if (lightboxImageUrl) {
       setLightboxImageUrl(null);
       return true;
@@ -687,6 +699,8 @@ export function ChatWorkspace({
   }, [
     actionMsgId,
     activeModal,
+    callActive,
+    callMinimized,
     cameraOpen,
     deleteTargetMsg,
     threadConfirmAction,
@@ -750,6 +764,14 @@ export function ChatWorkspace({
   useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
+
+  useEffect(() => {
+    mobileShowChatRef.current = mobileShowChat;
+  }, [mobileShowChat]);
+
+  useEffect(() => {
+    navSectionRef.current = navSection;
+  }, [navSection]);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -1419,10 +1441,14 @@ export function ChatWorkspace({
 
   const handleWebRtcSignal = webrtc.handleSignalEvent;
   const acceptIncomingCall = webrtc.acceptCall;
+  const endActiveCall = webrtc.endCall;
+  const isCallInProgress =
+    webrtc.status === "outgoing" || webrtc.status === "connected";
   const webrtcSignalRef = useRef(handleWebRtcSignal);
   const webrtcStatusRef = useRef(webrtc.status);
   const webrtcPeerRef = useRef(webrtc.peer);
   const acceptIncomingCallRef = useRef(acceptIncomingCall);
+  const endActiveCallRef = useRef(endActiveCall);
   useEffect(() => {
     webrtcSignalRef.current = handleWebRtcSignal;
   }, [handleWebRtcSignal]);
@@ -1433,6 +1459,9 @@ export function ChatWorkspace({
   useEffect(() => {
     acceptIncomingCallRef.current = acceptIncomingCall;
   }, [acceptIncomingCall]);
+  useEffect(() => {
+    endActiveCallRef.current = endActiveCall;
+  }, [endActiveCall]);
 
   const pendingAutoAcceptRef = useRef<{
     callerId?: string;
@@ -1516,10 +1545,28 @@ export function ChatWorkspace({
       conversationId?: string;
     }) => {
       const actionData = detail ?? window.__hieePendingCallAction;
-      if (actionData?.action === "accept") {
+      if (!actionData?.action) return false;
+
+      if (actionData.action === "open_call") {
+        window.__hieePendingCallAction = undefined;
+        window.HieeNativeCall?.clearPendingCallAction?.();
+        setCallMinimized(false);
+        return true;
+      }
+
+      if (actionData.action === "end") {
+        window.__hieePendingCallAction = undefined;
+        window.HieeNativeCall?.clearPendingCallAction?.();
+        setCallMinimized(false);
+        endActiveCallRef.current();
+        return true;
+      }
+
+      if (actionData.action === "accept") {
         window.__hieePendingCallAction = undefined;
         window.HieeNativeCall?.clearPendingCallAction?.();
         cancelIncomingCallNotification();
+        setCallMinimized(false);
 
         if (
           webrtcStatusRef.current === "incoming" &&
@@ -1620,6 +1667,46 @@ export function ChatWorkspace({
     };
   }, [acknowledgeDelivered, checkPendingCall, loadStatuses]);
 
+  useEffect(() => {
+    const active = webrtc.status === "outgoing" || webrtc.status === "connected";
+    void Promise.resolve().then(() => setCallActive(active));
+    if (webrtc.status === "idle") {
+      closeOngoingCallWebNotification();
+      void Promise.resolve().then(() => setCallMinimized(false));
+      return;
+    }
+
+    if (
+      (webrtc.status !== "outgoing" && webrtc.status !== "connected") ||
+      !webrtc.peer
+    ) {
+      closeOngoingCallWebNotification();
+      return;
+    }
+
+    const peerName = webrtc.peer.name;
+    const callKind = webrtc.callType;
+
+    const syncOngoingWebNotif = () => {
+      if (document.visibilityState === "hidden") {
+        showOngoingCallWebNotification({
+          peerName,
+          callType: callKind,
+          onClick: () => setCallMinimized(false),
+        });
+      } else {
+        closeOngoingCallWebNotification();
+      }
+    };
+
+    syncOngoingWebNotif();
+    document.addEventListener("visibilitychange", syncOngoingWebNotif);
+    return () => {
+      document.removeEventListener("visibilitychange", syncOngoingWebNotif);
+      closeOngoingCallWebNotification();
+    };
+  }, [webrtc.status, webrtc.peer, webrtc.callType]);
+
   // Play outgoing caller tune or incoming call ringtone + phone notification
   useEffect(() => {
     if (webrtc.status === "outgoing") {
@@ -1696,42 +1783,69 @@ export function ChatWorkspace({
     return true;
   });
 
-  const loadMessages = useCallback(async (threadId: string, silent = false) => {
-    if (!silent) setLoadingThread(true);
-    try {
-      const qs = readReceiptsEnabledRef.current ? "" : "?skipRead=1";
-      const response = await fetch(
-        `/api/chat/threads/${threadId}/messages${qs}`,
-        {
-          cache: "no-store",
-        }
-      );
-      if (!response.ok) return;
-      const data = (await response.json()) as {
-        messages: SerializedMessage[];
-        pinnedMessageId: string | null;
-        pinnedText: string | null;
-      };
-      setMessagesByThread((prev) => ({
-        ...prev,
-        [threadId]: data.messages,
-      }));
-      setThreads((prev) =>
-        prev.map((t) =>
-          t.id === threadId
-            ? {
-              ...t,
-              unreadCount: 0,
-              pinnedMessageId: data.pinnedMessageId,
-              pinnedText: data.pinnedText,
-            }
-            : t
-        )
-      );
-    } finally {
-      if (!silent) setLoadingThread(false);
+  const isActivelyViewingThread = useCallback((threadId: string | null) => {
+    if (!threadId) return false;
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState !== "visible"
+    ) {
+      return false;
     }
+    if (navSectionRef.current !== "chats") {
+      return false;
+    }
+    if (
+      typeof window !== "undefined" &&
+      window.innerWidth < 768 &&
+      !mobileShowChatRef.current
+    ) {
+      return false;
+    }
+    return selectedIdRef.current === threadId;
   }, []);
+
+  const loadMessages = useCallback(
+    async (threadId: string, silent = false, markAsRead?: boolean) => {
+      if (!silent) setLoadingThread(true);
+      try {
+        const activelyViewing =
+          markAsRead ?? isActivelyViewingThread(threadId);
+        const shouldMarkRead = activelyViewing && readReceiptsEnabledRef.current;
+        const qs = shouldMarkRead ? "" : "?skipRead=1";
+        const response = await fetch(
+          `/api/chat/threads/${threadId}/messages${qs}`,
+          {
+            cache: "no-store",
+          }
+        );
+        if (!response.ok) return;
+        const data = (await response.json()) as {
+          messages: SerializedMessage[];
+          pinnedMessageId: string | null;
+          pinnedText: string | null;
+        };
+        setMessagesByThread((prev) => ({
+          ...prev,
+          [threadId]: data.messages,
+        }));
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === threadId
+              ? {
+                ...t,
+                unreadCount: activelyViewing ? 0 : t.unreadCount,
+                pinnedMessageId: data.pinnedMessageId,
+                pinnedText: data.pinnedText,
+              }
+              : t
+          )
+        );
+      } finally {
+        if (!silent) setLoadingThread(false);
+      }
+    },
+    [isActivelyViewingThread]
+  );
 
   const refreshThreads = useCallback(async () => {
     try {
@@ -1903,10 +2017,10 @@ export function ChatWorkspace({
           };
         });
 
-        const isViewing = selectedIdRef.current === conversationId;
+        const isViewing = isActivelyViewingThread(conversationId);
         if (message.sender === "them") {
           if (isViewing) {
-            void loadMessages(conversationId, true);
+            void loadMessages(conversationId, true, true);
           } else {
             acknowledgeDelivered(conversationId);
           }
@@ -1995,6 +2109,7 @@ export function ChatWorkspace({
           preview?: {
             lastMessageText: string;
             lastMessageSenderIsMe: boolean;
+            lastMessageDelivered?: boolean;
             lastMessageRead: boolean;
             lastMessageTime: string;
           };
@@ -2016,6 +2131,10 @@ export function ChatWorkspace({
                   ...t,
                   lastMessageText: nextPreview.lastMessageText,
                   lastMessageSenderIsMe: nextPreview.lastMessageSenderIsMe,
+                  lastMessageDelivered:
+                    typeof nextPreview.lastMessageDelivered === "boolean"
+                      ? nextPreview.lastMessageDelivered
+                      : t.lastMessageDelivered,
                   lastMessageRead: nextPreview.lastMessageRead,
                   lastMessageTime:
                     nextPreview.lastMessageTime || t.lastMessageTime,
@@ -2037,6 +2156,7 @@ export function ChatWorkspace({
           preview?: {
             lastMessageText: string;
             lastMessageSenderIsMe: boolean;
+            lastMessageDelivered?: boolean;
             lastMessageRead: boolean;
             lastMessageTime: string;
           };
@@ -2058,6 +2178,10 @@ export function ChatWorkspace({
                   ...t,
                   lastMessageText: nextPreview.lastMessageText,
                   lastMessageSenderIsMe: nextPreview.lastMessageSenderIsMe,
+                  lastMessageDelivered:
+                    typeof nextPreview.lastMessageDelivered === "boolean"
+                      ? nextPreview.lastMessageDelivered
+                      : t.lastMessageDelivered,
                   lastMessageRead: nextPreview.lastMessageRead,
                   lastMessageTime:
                     nextPreview.lastMessageTime || t.lastMessageTime,
@@ -2119,18 +2243,30 @@ export function ChatWorkspace({
       "broadcast",
       { event: "chat:messages-delivered" },
       ({ payload: rawPayload }) => {
-        const payload = rawPayload as { conversationId: string };
+        const payload = rawPayload as {
+          conversationId: string;
+          deliveredUpTo?: string;
+        };
         if (!payload?.conversationId) return;
+        const deliveredUpTo = payload.deliveredUpTo;
 
         setMessagesByThread((prev) => ({
           ...prev,
           [payload.conversationId]: (prev[payload.conversationId] ?? []).map(
-            (m) => (m.sender === "me" ? { ...m, delivered: true } : m)
+            (m) =>
+              m.sender === "me" &&
+              !m.id.startsWith("temp_") &&
+              (!deliveredUpTo || m.createdAt <= deliveredUpTo)
+                ? { ...m, delivered: true }
+                : m
           ),
         }));
         setThreads((prev) =>
           prev.map((t) =>
-            t.id === payload.conversationId
+            t.id === payload.conversationId &&
+            (!deliveredUpTo ||
+              !t.lastMessageCreatedAt ||
+              t.lastMessageCreatedAt <= deliveredUpTo)
               ? { ...t, lastMessageDelivered: true }
               : t
           )
@@ -2142,21 +2278,30 @@ export function ChatWorkspace({
       "broadcast",
       { event: "chat:messages-read" },
       ({ payload: rawPayload }) => {
-        const payload = rawPayload as { conversationId: string };
+        const payload = rawPayload as {
+          conversationId: string;
+          readUpTo?: string;
+        };
         if (!payload?.conversationId) return;
+        const readUpTo = payload.readUpTo;
 
         setMessagesByThread((prev) => ({
           ...prev,
           [payload.conversationId]: (prev[payload.conversationId] ?? []).map(
             (m) =>
-              m.sender === "me"
+              m.sender === "me" &&
+              !m.id.startsWith("temp_") &&
+              (!readUpTo || m.createdAt <= readUpTo)
                 ? { ...m, delivered: true, read: true }
                 : m
           ),
         }));
         setThreads((prev) =>
           prev.map((t) =>
-            t.id === payload.conversationId
+            t.id === payload.conversationId &&
+            (!readUpTo ||
+              !t.lastMessageCreatedAt ||
+              t.lastMessageCreatedAt <= readUpTo)
               ? { ...t, lastMessageDelivered: true, lastMessageRead: true }
               : t
           )
@@ -2326,19 +2471,37 @@ export function ChatWorkspace({
       void supabase.removeChannel(presenceChannel);
       supabaseRef.current = null;
     };
-  }, [acknowledgeDelivered, loadMessages, loadStatuses, refreshThreads, user.id]);
+  }, [acknowledgeDelivered, isActivelyViewingThread, loadMessages, loadStatuses, refreshThreads, user.id]);
+
+  // Mark unread messages as read only when the user is actually viewing that chat in the foreground
+  useEffect(() => {
+    const syncActiveViewReceipts = () => {
+      const currentId = selectedIdRef.current;
+      if (!currentId || !isActivelyViewingThread(currentId)) return;
+      const currentThread = threads.find((t) => t.id === currentId);
+      if (currentThread && currentThread.unreadCount > 0) {
+        void loadMessages(currentId, true, true);
+      }
+    };
+
+    syncActiveViewReceipts();
+    document.addEventListener("visibilitychange", syncActiveViewReceipts);
+    return () => {
+      document.removeEventListener("visibilitychange", syncActiveViewReceipts);
+    };
+  }, [isActivelyViewingThread, loadMessages, mobileShowChat, navSection, selectedId, threads]);
 
   useEffect(() => {
     if (socketConnected) return;
     const timer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void refreshThreads();
-      if (selectedId) {
-        void loadMessages(selectedId, true);
+      if (selectedId && isActivelyViewingThread(selectedId)) {
+        void loadMessages(selectedId, true, true);
       }
     }, 3500);
     return () => clearInterval(timer);
-  }, [loadMessages, refreshThreads, selectedId, socketConnected]);
+  }, [isActivelyViewingThread, loadMessages, refreshThreads, selectedId, socketConnected]);
 
   const hasNewChatSearch = hasSpecificUserSearch(newChatQuery);
   const effectiveDirectoryUsers = hasNewChatSearch ? directoryUsers : [];
@@ -2490,6 +2653,9 @@ export function ChatWorkspace({
     if (activeThread && activeThread.id !== threadId) {
       emitTyping(false, activeThread);
     }
+    selectedIdRef.current = threadId;
+    mobileShowChatRef.current = true;
+    navSectionRef.current = "chats";
     setSelectedId(threadId);
     setMobileShowChat(true);
     setMobileProfileTarget(null);
@@ -2502,7 +2668,7 @@ export function ChatWorkspace({
     setActionMsgId(null);
     setSendError(null);
     discardVoiceRecording();
-    void loadMessages(threadId, Boolean(messagesByThread[threadId]));
+    void loadMessages(threadId, Boolean(messagesByThread[threadId]), true);
   }
 
   interface AttachmentSendMeta {
@@ -2927,6 +3093,7 @@ export function ChatWorkspace({
         preview?: {
           lastMessageText: string;
           lastMessageSenderIsMe: boolean;
+          lastMessageDelivered?: boolean;
           lastMessageRead: boolean;
           lastMessageTime: string;
         };
@@ -2953,6 +3120,10 @@ export function ChatWorkspace({
                 ...t,
                 lastMessageText: nextPreview.lastMessageText,
                 lastMessageSenderIsMe: nextPreview.lastMessageSenderIsMe,
+                lastMessageDelivered:
+                  typeof nextPreview.lastMessageDelivered === "boolean"
+                    ? nextPreview.lastMessageDelivered
+                    : t.lastMessageDelivered,
                 lastMessageRead: nextPreview.lastMessageRead,
                 lastMessageTime:
                   nextPreview.lastMessageTime || t.lastMessageTime,
@@ -2997,6 +3168,7 @@ export function ChatWorkspace({
         preview?: {
           lastMessageText: string;
           lastMessageSenderIsMe: boolean;
+          lastMessageDelivered?: boolean;
           lastMessageRead: boolean;
           lastMessageTime: string;
         };
@@ -3033,6 +3205,10 @@ export function ChatWorkspace({
                 ...t,
                 lastMessageText: nextPreview.lastMessageText,
                 lastMessageSenderIsMe: nextPreview.lastMessageSenderIsMe,
+                lastMessageDelivered:
+                  typeof nextPreview.lastMessageDelivered === "boolean"
+                    ? nextPreview.lastMessageDelivered
+                    : t.lastMessageDelivered,
                 lastMessageRead: nextPreview.lastMessageRead,
                 lastMessageTime:
                   nextPreview.lastMessageTime || t.lastMessageTime,
@@ -3250,7 +3426,6 @@ export function ChatWorkspace({
         window.clearTimeout(openThreadTimerRef.current);
       }
       setPressingThreadId(thread.id);
-      void loadMessages(thread.id, Boolean(messagesByThread[thread.id]));
       openThreadTimerRef.current = window.setTimeout(() => {
         openThreadTimerRef.current = null;
         setPressingThreadId(null);
@@ -3393,6 +3568,7 @@ export function ChatWorkspace({
                 ...t,
                 lastMessageText: "No messages yet",
                 lastMessageSenderIsMe: false,
+                lastMessageDelivered: false,
                 lastMessageRead: false,
                 unreadCount: 0,
                 pinnedMessageId: null,
@@ -3591,8 +3767,10 @@ export function ChatWorkspace({
               ...t,
               lastMessageText: saved.text,
               lastMessageSenderIsMe: true,
-              lastMessageRead: false,
+              lastMessageDelivered: Boolean(saved.delivered || saved.read),
+              lastMessageRead: Boolean(saved.read),
               lastMessageTime: saved.time,
+              lastMessageCreatedAt: saved.createdAt,
             }
             : t
         )
@@ -4013,6 +4191,7 @@ export function ChatWorkspace({
         peerRinging={webrtc.peerRinging}
         micMuted={webrtc.micMuted}
         cameraOff={webrtc.cameraOff}
+        speakerOn={webrtc.speakerOn}
         elapsedSeconds={webrtc.elapsedSeconds}
         localStream={webrtc.localStream}
         remoteStream={webrtc.remoteStream}
@@ -4061,6 +4240,86 @@ export function ChatWorkspace({
         onEnd={webrtc.endCall}
         onToggleMic={webrtc.toggleMic}
         onToggleCamera={webrtc.toggleCamera}
+        onToggleSpeaker={webrtc.toggleSpeaker}
+        onSwitchCamera={() => void webrtc.switchCamera()}
+        onSwitchCallType={(nextType) => {
+          if (nextType === "video") {
+            void webrtc.upgradeToVideoCall();
+          }
+        }}
+        minimized={callMinimized && isCallInProgress}
+        onToggleMinimize={setCallMinimized}
+        onOpenCallChat={() => {
+          const targetThread =
+            threads.find((t) => t.id === webrtc.peer?.conversationId) ??
+            threads.find((t) => t.peerId === webrtc.peer?.id);
+          setShowMobileCallsDetail(false);
+          setShowMobileAddContact(false);
+          setShowMobileSettingsDetail(false);
+          setShowMobileStatusViewer(false);
+          setActiveModal(null);
+          setHieeAiOpen(false);
+          setCallMinimized(true);
+          setNavSection("chats");
+          if (targetThread) {
+            selectThread(targetThread.id);
+          }
+        }}
+        contacts={threads
+          .filter((t) => !t.isSelf)
+          .map((t) => ({
+            id: t.id,
+            peerId: t.peerId,
+            name: t.name,
+            handle: t.handle,
+            initials: t.initials,
+            avatarUrl: t.avatarUrl,
+            online: onlineUserIds.has(t.peerId),
+          }))}
+        onInviteContactToCall={async (threadId, inviteText) => {
+          const res = await fetch(`/api/chat/threads/${threadId}/messages`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: inviteText }),
+          });
+          if (res.ok) {
+            const data = (await res.json().catch(() => ({}))) as {
+              message?: SerializedMessage;
+            };
+            if (data.message) {
+              const saved = data.message;
+              setMessagesByThread((prev) => ({
+                ...prev,
+                [threadId]: [...(prev[threadId] ?? []), saved],
+              }));
+              setThreads((prev) =>
+                prev.map((t) =>
+                  t.id === threadId
+                    ? {
+                      ...t,
+                      lastMessageText: saved.text,
+                      lastMessageSenderIsMe: true,
+                      lastMessageDelivered: Boolean(saved.delivered || saved.read),
+                      lastMessageRead: Boolean(saved.read),
+                      lastMessageTime: saved.time,
+                      lastMessageCreatedAt: saved.createdAt,
+                    }
+                    : t
+                )
+              );
+            }
+          }
+        }}
+        onCallContactInstead={(contact) => {
+          const currentCallType = webrtc.callType;
+          const targetThread = threads.find((t) => t.id === contact.id);
+          webrtc.endCall();
+          if (targetThread) {
+            window.setTimeout(() => {
+              handleCallClick(currentCallType, targetThread);
+            }, 180);
+          }
+        }}
       />
 
       {/* 1. Desktop & Tablet Plum Navigation Sidebar (icon rail on md, full sidebar on lg+) */}

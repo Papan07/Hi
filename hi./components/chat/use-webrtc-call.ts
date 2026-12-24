@@ -20,6 +20,7 @@ interface IncomingOfferPayload {
   conversationId: string;
   callType: CallType;
   offer: RTCSessionDescriptionInit;
+  renegotiate?: boolean;
   caller: {
     id: string;
     name: string;
@@ -37,6 +38,7 @@ const RTC_CONFIG: RTCConfiguration = {
 
 interface NativeCallBridge {
   startCallService?: (peerName: string, callType: string) => void;
+  setSpeakerphoneOn?: (enabled: boolean) => void;
   stopCallService?: () => void;
 }
 
@@ -75,6 +77,7 @@ export function useWebRtcCall({
   const [callError, setCallError] = useState<string | null>(null);
   const [micMuted, setMicMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
+  const [speakerOn, setSpeakerOn] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [peerRinging, setPeerRinging] = useState(false);
 
@@ -88,6 +91,10 @@ export function useWebRtcCall({
   const localCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const peerRef = useRef<CallPeerInfo | null>(null);
   const statusRef = useRef<CallStatus>("idle");
+  const micMutedRef = useRef(false);
+  const cameraOffRef = useRef(false);
+  const speakerOnRef = useRef(false);
+  const facingModeRef = useRef<"user" | "environment">("user");
   const acceptingRef = useRef(false);
   const outgoingOfferSentWhileOnlineRef = useRef(false);
   const peerRingingRef = useRef(false);
@@ -130,8 +137,13 @@ export function useWebRtcCall({
 
     setLocalStream(null);
     setRemoteStream(null);
+    micMutedRef.current = false;
+    cameraOffRef.current = false;
+    speakerOnRef.current = false;
+    facingModeRef.current = "user";
     setMicMuted(false);
     setCameraOff(false);
+    setSpeakerOn(false);
     setElapsedSeconds(0);
     setPeerRinging(false);
     setPeer(null);
@@ -214,9 +226,11 @@ export function useWebRtcCall({
 
       pc.ontrack = (event) => {
         if (event.streams && event.streams[0]) {
-          setRemoteStream(event.streams[0]);
+          const stream = event.streams[0];
+          setRemoteStream(new MediaStream(stream.getTracks()));
         } else {
           incomingMedia.addTrack(event.track);
+          setRemoteStream(new MediaStream(incomingMedia.getTracks()));
         }
       };
 
@@ -274,6 +288,31 @@ export function useWebRtcCall({
       if (eventName === "webrtc:offer") {
         const offerPayload = payload as unknown as IncomingOfferPayload;
         if (!offerPayload?.fromUserId || !offerPayload?.offer) return;
+
+        // Handle in-call renegotiation (e.g. upgrading audio call to video)
+        if (
+          offerPayload.renegotiate &&
+          pcRef.current &&
+          peerRef.current?.id === offerPayload.fromUserId
+        ) {
+          const pc = pcRef.current;
+          await pc.setRemoteDescription(
+            new RTCSessionDescription(offerPayload.offer)
+          );
+          await flushCandidates(pc);
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          if (offerPayload.callType === "video") {
+            setCallType("video");
+          }
+          await sendSignal(offerPayload.fromUserId, "webrtc:answer", {
+            fromUserId: currentUser.id,
+            conversationId: offerPayload.conversationId,
+            answer,
+            renegotiate: true,
+          });
+          return;
+        }
 
         // Deduplicate retried offers for the same incoming call and re-acknowledge ringing
         if (
@@ -429,10 +468,19 @@ export function useWebRtcCall({
 
       try {
         localCandidatesRef.current = [];
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: type === "video",
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: type === "video" ? { facingMode: "user" } : false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: type === "video",
+          });
+        }
+        facingModeRef.current = "user";
         localStreamRef.current = stream;
         setLocalStream(stream);
         const peerWasOnline = isPeerOnline(targetPeer.id);
@@ -441,6 +489,9 @@ export function useWebRtcCall({
         setPeer(targetPeer);
         setPeerRinging(peerWasOnline);
         setCallType(type);
+        const defaultSpeaker = type === "video";
+        speakerOnRef.current = defaultSpeaker;
+        setSpeakerOn(defaultSpeaker);
         setStatus("outgoing");
 
         const pc = createPeerConnection(targetPeer.id, stream);
@@ -503,10 +554,20 @@ export function useWebRtcCall({
 
     try {
       localCandidatesRef.current = [];
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: incoming.callType === "video",
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video:
+            incoming.callType === "video" ? { facingMode: "user" } : false,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: incoming.callType === "video",
+        });
+      }
+      facingModeRef.current = "user";
       localStreamRef.current = stream;
       setLocalStream(stream);
 
@@ -521,6 +582,9 @@ export function useWebRtcCall({
         incoming.caller.name,
         incoming.callType
       );
+      const defaultSpeaker = incoming.callType === "video";
+      speakerOnRef.current = defaultSpeaker;
+      setSpeakerOn(defaultSpeaker);
 
       await sendSignal(incoming.fromUserId, "webrtc:answer", {
         fromUserId: currentUser.id,
@@ -597,22 +661,166 @@ export function useWebRtcCall({
   }, [cleanupMediaAndPc, currentUser.id, sendSignal]);
 
   const toggleMic = useCallback(() => {
-    if (!localStreamRef.current) return;
-    const nextMuted = !micMuted;
-    localStreamRef.current.getAudioTracks().forEach((track) => {
-      track.enabled = !nextMuted;
-    });
+    const nextMuted = !micMutedRef.current;
+    micMutedRef.current = nextMuted;
+    if (localStreamRef.current) {
+      localStreamRef.current.getAudioTracks().forEach((track) => {
+        track.enabled = !nextMuted;
+      });
+    }
+    if (pcRef.current) {
+      pcRef.current.getSenders().forEach((sender) => {
+        if (sender.track && sender.track.kind === "audio") {
+          sender.track.enabled = !nextMuted;
+        }
+      });
+    }
     setMicMuted(nextMuted);
-  }, [micMuted]);
+  }, []);
 
   const toggleCamera = useCallback(() => {
-    if (!localStreamRef.current) return;
-    const nextOff = !cameraOff;
-    localStreamRef.current.getVideoTracks().forEach((track) => {
-      track.enabled = !nextOff;
-    });
+    const nextOff = !cameraOffRef.current;
+    cameraOffRef.current = nextOff;
+    if (localStreamRef.current) {
+      localStreamRef.current.getVideoTracks().forEach((track) => {
+        track.enabled = !nextOff;
+      });
+    }
+    if (pcRef.current) {
+      pcRef.current.getSenders().forEach((sender) => {
+        if (sender.track && sender.track.kind === "video") {
+          sender.track.enabled = !nextOff;
+        }
+      });
+    }
     setCameraOff(nextOff);
-  }, [cameraOff]);
+  }, []);
+
+  const toggleSpeaker = useCallback(() => {
+    const nextSpeaker = !speakerOnRef.current;
+    speakerOnRef.current = nextSpeaker;
+    getNativeCallBridge()?.setSpeakerphoneOn?.(nextSpeaker);
+    setSpeakerOn(nextSpeaker);
+  }, []);
+
+  const switchCamera = useCallback(async () => {
+    if (!localStreamRef.current || !navigator.mediaDevices?.getUserMedia) return;
+    const nextFacing =
+      facingModeRef.current === "user" ? "environment" : "user";
+    try {
+      let newCamStream: MediaStream;
+      try {
+        newCamStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { exact: nextFacing } },
+          audio: false,
+        });
+      } catch {
+        newCamStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: nextFacing },
+          audio: false,
+        });
+      }
+      const newVideoTrack = newCamStream.getVideoTracks()[0];
+      if (!newVideoTrack) return;
+
+      const oldTracks = localStreamRef.current.getVideoTracks();
+      oldTracks.forEach((t) => {
+        t.stop();
+        localStreamRef.current?.removeTrack(t);
+      });
+      localStreamRef.current.addTrack(newVideoTrack);
+      newVideoTrack.enabled = !cameraOffRef.current;
+
+      if (pcRef.current) {
+        const videoSender = pcRef.current
+          .getSenders()
+          .find((s) => s.track?.kind === "video");
+        if (videoSender) {
+          await videoSender.replaceTrack(newVideoTrack);
+        }
+      }
+
+      facingModeRef.current = nextFacing;
+      setLocalStream(new MediaStream(localStreamRef.current.getTracks()));
+    } catch {
+      // Ignore camera flip failure on single-camera devices.
+    }
+  }, []);
+
+  const upgradeToVideoCall = useCallback(async () => {
+    if (
+      !localStreamRef.current ||
+      !pcRef.current ||
+      !peerRef.current ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      return;
+    }
+    try {
+      let camStream: MediaStream;
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user" },
+          audio: false,
+        });
+      } catch {
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
+      const videoTrack = camStream.getVideoTracks()[0];
+      if (!videoTrack) return;
+
+      localStreamRef.current.getVideoTracks().forEach((t) => {
+        t.stop();
+        localStreamRef.current?.removeTrack(t);
+      });
+      localStreamRef.current.addTrack(videoTrack);
+      cameraOffRef.current = false;
+      setCameraOff(false);
+      setLocalStream(new MediaStream(localStreamRef.current.getTracks()));
+      setCallType("video");
+
+      speakerOnRef.current = true;
+      setSpeakerOn(true);
+      getNativeCallBridge()?.setSpeakerphoneOn?.(true);
+
+      const pc = pcRef.current;
+      const existingSender = pc
+        .getSenders()
+        .find((s) => s.track?.kind === "video");
+      if (existingSender) {
+        await existingSender.replaceTrack(videoTrack);
+      } else {
+        pc.addTrack(videoTrack, localStreamRef.current);
+      }
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+
+      await sendSignal(peerRef.current.id, "webrtc:offer", {
+        fromUserId: currentUser.id,
+        conversationId: peerRef.current.conversationId,
+        callType: "video",
+        renegotiate: true,
+        offer,
+        caller: {
+          id: currentUser.id,
+          name: currentUser.name,
+          handle: currentUser.username
+            ? `@${currentUser.username}`
+            : currentUser.email,
+          initials: currentUser.name.slice(0, 2).toUpperCase(),
+          avatarUrl: currentUser.avatarUrl ?? null,
+        },
+      });
+    } catch (err) {
+      setCallError(
+        err instanceof Error ? err.message : "Could not turn on camera."
+      );
+    }
+  }, [currentUser, sendSignal]);
 
   return {
     status,
@@ -622,6 +830,7 @@ export function useWebRtcCall({
     clearCallError: () => setCallError(null),
     micMuted,
     cameraOff,
+    speakerOn,
     elapsedSeconds,
     peerRinging,
     localStream,
@@ -633,5 +842,8 @@ export function useWebRtcCall({
     endCall,
     toggleMic,
     toggleCamera,
+    toggleSpeaker,
+    switchCamera,
+    upgradeToVideoCall,
   };
 }

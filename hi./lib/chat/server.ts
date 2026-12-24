@@ -458,9 +458,11 @@ export async function getInitialConversationMessages(
   peerId: string,
   unreadCount: number
 ): Promise<SerializedMessage[]> {
+  void peerId;
+  void unreadCount;
   await io();
 
-  const messagesPromise = prisma.message.findMany({
+  const messages = await prisma.message.findMany({
     where: {
       conversationId,
       NOT: { deletedForUserIds: { has: currentUserId } },
@@ -480,41 +482,6 @@ export async function getInitialConversationMessages(
     },
   });
 
-  if (unreadCount > 0) {
-    const now = new Date();
-    const [, , messages] = await Promise.all([
-      prisma.message.updateMany({
-        where: {
-          conversationId,
-          senderId: { not: currentUserId },
-          readAt: null,
-        },
-        data: { readAt: now },
-      }),
-      prisma.message.updateMany({
-        where: {
-          conversationId,
-          senderId: { not: currentUserId },
-          deliveredAt: null,
-        },
-        data: { deliveredAt: now },
-      }),
-      messagesPromise,
-    ]);
-
-    if (peerId !== currentUserId) {
-      after(async () => {
-        await emitToUser(peerId, "chat:messages-read", {
-          conversationId,
-          readerId: currentUserId,
-        });
-      });
-    }
-
-    return messages.reverse().map((m) => serializeMessage(m, currentUserId));
-  }
-
-  const messages = await messagesPromise;
   return messages.reverse().map((m) => serializeMessage(m, currentUserId));
 }
 
@@ -527,23 +494,38 @@ export async function getConversationMessages(
   const conv = await assertConversationMember(conversationId, currentUserId);
 
   const now = new Date();
+  const peerId =
+    conv.userAId === currentUserId ? conv.userBId : conv.userAId;
+
   if (skipRead) {
-    await prisma.message.updateMany({
+    const delivered = await prisma.message.updateMany({
       where: {
         conversationId,
         senderId: { not: currentUserId },
         deliveredAt: null,
+        createdAt: { lte: now },
       },
       data: { deliveredAt: now },
     });
+
+    if (delivered.count > 0 && peerId !== currentUserId) {
+      after(async () => {
+        await emitToUser(peerId, "chat:messages-delivered", {
+          conversationId,
+          receiverId: currentUserId,
+          deliveredUpTo: now.toISOString(),
+        });
+      });
+    }
   } else {
-    // Mark incoming unread messages as read when opening/polling the thread.
+    // Mark incoming unread messages as read when actively viewing the thread.
     const [marked] = await Promise.all([
       prisma.message.updateMany({
         where: {
           conversationId,
           senderId: { not: currentUserId },
           readAt: null,
+          createdAt: { lte: now },
         },
         data: { readAt: now },
       }),
@@ -552,22 +534,20 @@ export async function getConversationMessages(
           conversationId,
           senderId: { not: currentUserId },
           deliveredAt: null,
+          createdAt: { lte: now },
         },
         data: { deliveredAt: now },
       }),
     ]);
 
-    if (marked.count > 0) {
-      const peerId =
-        conv.userAId === currentUserId ? conv.userBId : conv.userAId;
-      if (peerId !== currentUserId) {
-        after(async () => {
-          await emitToUser(peerId, "chat:messages-read", {
-            conversationId,
-            readerId: currentUserId,
-          });
+    if (marked.count > 0 && peerId !== currentUserId) {
+      after(async () => {
+        await emitToUser(peerId, "chat:messages-read", {
+          conversationId,
+          readerId: currentUserId,
+          readUpTo: now.toISOString(),
         });
-      }
+      });
     }
   }
 

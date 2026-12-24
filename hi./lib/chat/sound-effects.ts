@@ -410,3 +410,51 @@ export function cancelIncomingCallNotification(): void {
     }
   }
 }
+
+let activeOngoingCallWebNotif: Notification | null = null;
+
+export function showOngoingCallWebNotification(params: {
+  peerName: string;
+  callType: "audio" | "video";
+  onClick?: () => void;
+}): void {
+  if (typeof window === "undefined") return;
+  if (window.HieeNativeCall) return;
+  if (!("Notification" in window) || Notification.permission !== "granted") {
+    return;
+  }
+
+  try {
+    activeOngoingCallWebNotif?.close();
+    const label =
+      params.callType === "video" ? "Ongoing video call" : "Ongoing voice call";
+    const notif = new Notification(`${params.peerName} · ${label}`, {
+      body: "Click to return to call interface",
+      tag: "hiee-ongoing-call",
+      icon: "/logo.png",
+      silent: true,
+    });
+    notif.onclick = () => {
+      window.focus();
+      params.onClick?.();
+      notif.close();
+      if (activeOngoingCallWebNotif === notif) {
+        activeOngoingCallWebNotif = null;
+      }
+    };
+    activeOngoingCallWebNotif = notif;
+  } catch {
+    // Ignore browser notification errors.
+  }
+}
+
+export function closeOngoingCallWebNotification(): void {
+  if (activeOngoingCallWebNotif) {
+    try {
+      activeOngoingCallWebNotif.close();
+    } catch {
+      // Ignore notification close errors.
+    }
+    activeOngoingCallWebNotif = null;
+  }
+}

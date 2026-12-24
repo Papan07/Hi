@@ -63,16 +63,21 @@ export async function POST(request: Request) {
 
     const now = new Date();
     const result = await prisma.message.updateMany({
-      where: whereFilter,
+      where: {
+        ...whereFilter,
+        createdAt: { lte: now },
+      },
       data: { deliveredAt: now },
     });
 
+    const deliveredUpTo = now.toISOString();
     after(async () => {
       await Promise.all(
         pending.map((item) =>
           emitToUser(item.senderId, "chat:messages-delivered", {
             conversationId: item.conversationId,
             receiverId: currentUserId,
+            deliveredUpTo,
           })
         )
       );

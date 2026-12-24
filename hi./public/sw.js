@@ -23,7 +23,7 @@ self.addEventListener("push", (event) => {
   const title = data.title || "Hiee!";
   const body = data.body || (isCall ? "Incoming call" : "New message");
 
-  event.waitUntil(
+  const tasks = [
     self.registration.showNotification(title, {
       body,
       icon: "/logo.png",
@@ -46,8 +46,21 @@ self.addEventListener("push", (event) => {
         callerId: data.callerId || null,
         kind: data.kind || "message",
       },
-    })
-  );
+    }),
+  ];
+
+  if (!isCall && data.conversationId) {
+    tasks.push(
+      fetch("/api/chat/delivered", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ conversationId: data.conversationId }),
+      }).catch(() => {})
+    );
+  }
+
+  event.waitUntil(Promise.all(tasks));
 });
 
 self.addEventListener("notificationclick", (event) => {

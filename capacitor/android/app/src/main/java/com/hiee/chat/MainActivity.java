@@ -7,16 +7,22 @@ import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
 import android.content.ContentUris;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Size;
@@ -46,6 +52,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONArray;
@@ -65,7 +72,21 @@ public class MainActivity extends BridgeActivity {
     private int currentTopColor = DEFAULT_BAR_COLOR;
     private int currentBottomColor = DEFAULT_BAR_COLOR;
     private volatile boolean isOngoingCall = false;
+    private volatile boolean callSpeakerOn = false;
+    private AudioFocusRequest callAudioFocusRequest = null;
+    private final Handler audioHandler = new Handler(Looper.getMainLooper());
     private String pendingCallActionJson = null;
+    private static WeakReference<MainActivity> activeInstanceRef = new WeakReference<>(null);
+
+    static void notifyEndActiveCallFromService() {
+        MainActivity act = activeInstanceRef.get();
+        if (act == null) return;
+        act.isOngoingCall = false;
+        act.runOnUiThread(() -> {
+            act.pendingCallActionJson = "{\"action\":\"end\"}";
+            act.dispatchPendingCallActionToWebView();
+        });
+    }
 
     private static final String COLOR_SYNC_JS =
         "(function(){" +
@@ -136,6 +157,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activeInstanceRef = new WeakReference<>(this);
 
         Window window = getWindow();
         WindowCompat.setDecorFitsSystemWindows(window, false);
@@ -206,6 +228,7 @@ public class MainActivity extends BridgeActivity {
         }
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
             this.bridge.getWebView().addJavascriptInterface(new NativeBarBridge(), "HieeNativeBar");
             this.bridge.getWebView().addJavascriptInterface(new NativeNotifyBridge(), "HieeNativeNotify");
             this.bridge.getWebView().addJavascriptInterface(new NativeCallBridge(), "HieeNativeCall");
@@ -247,6 +270,10 @@ public class MainActivity extends BridgeActivity {
                             webView.goBack();
                             return;
                         }
+                        if (isOngoingCall) {
+                            moveTaskToBack(true);
+                            return;
+                        }
                         setEnabled(false);
                         getOnBackPressedDispatcher().onBackPressed();
                         setEnabled(true);
@@ -268,6 +295,18 @@ public class MainActivity extends BridgeActivity {
         String callAction = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_ACTION);
         if ("show".equals(callAction)) {
             CallNotificationHelper.cancelCallNotification(this);
+            return;
+        }
+        if ("open_call".equals(callAction)) {
+            pendingCallActionJson = "{\"action\":\"open_call\"}";
+            dispatchPendingCallActionToWebView();
+            return;
+        }
+        if ("end".equals(callAction)) {
+            isOngoingCall = false;
+            stopService(new Intent(this, CallForegroundService.class));
+            pendingCallActionJson = "{\"action\":\"end\"}";
+            dispatchPendingCallActionToWebView();
             return;
         }
         if (!"accept".equals(callAction)) {
@@ -314,6 +353,9 @@ public class MainActivity extends BridgeActivity {
         CallNotificationHelper.isAppForeground = true;
         CallNotificationHelper.cancelCallNotification(this);
         dispatchPendingCallActionToWebView();
+        if (isOngoingCall) {
+            applyCallAudioRoute(callSpeakerOn);
+        }
     }
 
     @Override
@@ -339,9 +381,109 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        if (activeInstanceRef.get() == this) {
+            activeInstanceRef = new WeakReference<>(null);
+        }
         isOngoingCall = false;
+        resetCallAudioRoute();
         stopService(new Intent(this, CallForegroundService.class));
         super.onDestroy();
+    }
+
+    private void applyCallAudioRoute(boolean speakerOn) {
+        callSpeakerOn = speakerOn;
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (callAudioFocusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build();
+                    callAudioFocusRequest = new AudioFocusRequest.Builder(
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                    )
+                        .setAudioAttributes(attrs)
+                        .build();
+                }
+                am.requestAudioFocus(callAudioFocusRequest);
+            } else {
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                );
+            }
+
+            am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AudioDeviceInfo chosen = null;
+                AudioDeviceInfo fallbackEarpiece = null;
+                AudioDeviceInfo speakerDevice = null;
+                for (AudioDeviceInfo dev : am.getAvailableCommunicationDevices()) {
+                    int type = dev.getType();
+                    if (type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                        speakerDevice = dev;
+                    } else if (type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
+                        fallbackEarpiece = dev;
+                    } else if (
+                        !speakerOn &&
+                        (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                            type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                            type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                            type == AudioDeviceInfo.TYPE_USB_HEADSET)
+                    ) {
+                        chosen = dev;
+                    }
+                }
+                AudioDeviceInfo target = speakerOn
+                    ? speakerDevice
+                    : (chosen != null ? chosen : fallbackEarpiece);
+                if (target != null) {
+                    am.setCommunicationDevice(target);
+                }
+            }
+
+            am.setSpeakerphoneOn(speakerOn);
+        } catch (Exception ignored) {
+            // Ignore device audio routing failures on unsupported hardware.
+        }
+    }
+
+    private void scheduleCallAudioRouteEnforcement() {
+        audioHandler.removeCallbacksAndMessages(null);
+        applyCallAudioRoute(callSpeakerOn);
+        audioHandler.postDelayed(() -> {
+            if (isOngoingCall) applyCallAudioRoute(callSpeakerOn);
+        }, 450);
+        audioHandler.postDelayed(() -> {
+            if (isOngoingCall) applyCallAudioRoute(callSpeakerOn);
+        }, 1200);
+    }
+
+    private void resetCallAudioRoute() {
+        audioHandler.removeCallbacksAndMessages(null);
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice();
+            }
+            am.setSpeakerphoneOn(false);
+            am.setMode(AudioManager.MODE_NORMAL);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && callAudioFocusRequest != null) {
+                am.abandonAudioFocusRequest(callAudioFocusRequest);
+                callAudioFocusRequest = null;
+            } else {
+                am.abandonAudioFocus(null);
+            }
+        } catch (Exception ignored) {
+            // Ignore audio cleanup errors.
+        }
     }
 
     private void applyBarColors(int topColor, int bottomColor) {
@@ -727,8 +869,10 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void startCallService(String peerName, String callType) {
             isOngoingCall = true;
+            callSpeakerOn = "video".equals(callType);
             runOnUiThread(() -> {
                 CallNotificationHelper.cancelCallNotification(MainActivity.this);
+                scheduleCallAudioRouteEnforcement();
                 if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED) {
                     return;
@@ -741,11 +885,20 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void setSpeakerphoneOn(boolean enabled) {
+            runOnUiThread(() -> {
+                if (!isOngoingCall) return;
+                applyCallAudioRoute(enabled);
+            });
+        }
+
+        @JavascriptInterface
         public void stopCallService() {
             isOngoingCall = false;
-            runOnUiThread(() ->
-                stopService(new Intent(MainActivity.this, CallForegroundService.class))
-            );
+            runOnUiThread(() -> {
+                resetCallAudioRoute();
+                stopService(new Intent(MainActivity.this, CallForegroundService.class));
+            });
         }
     }
 

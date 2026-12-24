@@ -20,13 +20,26 @@ import androidx.core.content.ContextCompat;
 public class CallForegroundService extends Service {
     public static final String EXTRA_PEER_NAME = "peer_name";
     public static final String EXTRA_CALL_TYPE = "call_type";
-    private static final String CHANNEL_ID = "hiee_ongoing_call";
+    public static final String ACTION_END_CALL = "com.hiee.chat.ACTION_END_ACTIVE_CALL";
+    private static final String CHANNEL_ID = "hiee_ongoing_call_v2";
     private static final int NOTIFICATION_ID = 7003;
 
     private PowerManager.WakeLock wakeLock;
+    private long callStartedAtMs = 0L;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_END_CALL.equals(intent.getAction())) {
+            MainActivity.notifyEndActiveCallFromService();
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        if (callStartedAtMs == 0L) {
+            callStartedAtMs = System.currentTimeMillis();
+        }
+
         String peerName = intent != null ? intent.getStringExtra(EXTRA_PEER_NAME) : null;
         String callType = intent != null ? intent.getStringExtra(EXTRA_CALL_TYPE) : null;
         String title = (peerName != null && !peerName.isEmpty()) ? peerName : "Hiee! Call";
@@ -65,21 +78,30 @@ public class CallForegroundService extends Service {
         NotificationChannel channel = new NotificationChannel(
             CHANNEL_ID,
             "Ongoing Calls",
-            NotificationManager.IMPORTANCE_LOW
+            NotificationManager.IMPORTANCE_DEFAULT
         );
         channel.setDescription("Keeps active voice and video calls running in the background");
         channel.setShowBadge(false);
+        channel.setSound(null, null);
+        channel.enableVibration(false);
         manager.createNotificationChannel(channel);
     }
 
     private Notification buildNotification(String title, String body) {
-        Intent openIntent = new Intent(this, MainActivity.class);
-        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             piFlags |= PendingIntent.FLAG_IMMUTABLE;
         }
-        PendingIntent contentIntent = PendingIntent.getActivity(this, 1, openIntent, piFlags);
+
+        Intent openIntent = new Intent(this, MainActivity.class);
+        openIntent.setAction("com.hiee.chat.ACTION_OPEN_ACTIVE_CALL");
+        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        openIntent.putExtra(CallNotificationHelper.EXTRA_CALL_ACTION, "open_call");
+        PendingIntent contentIntent = PendingIntent.getActivity(this, 7004, openIntent, piFlags);
+
+        Intent endIntent = new Intent(this, CallForegroundService.class);
+        endIntent.setAction(ACTION_END_CALL);
+        PendingIntent endCallPi = PendingIntent.getService(this, 7005, endIntent, piFlags);
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
@@ -87,9 +109,15 @@ public class CallForegroundService extends Service {
             .setContentText(body)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setUsesChronometer(true)
+            .setShowWhen(true)
+            .setWhen(callStartedAtMs)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(contentIntent)
+            .addAction(0, "Hang up", endCallPi)
             .build();
     }
 

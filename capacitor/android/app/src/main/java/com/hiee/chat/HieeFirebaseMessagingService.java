@@ -1,9 +1,15 @@
 package com.hiee.chat;
 
+import android.webkit.CookieManager;
 import androidx.annotation.NonNull;
 import com.capacitorjs.plugins.pushnotifications.MessagingService;
 import com.google.firebase.messaging.RemoteMessage;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import org.json.JSONObject;
 
 public class HieeFirebaseMessagingService extends MessagingService {
     @Override
@@ -34,7 +40,50 @@ public class HieeFirebaseMessagingService extends MessagingService {
             return;
         }
 
+        if ("message".equals(kind) || kind == null) {
+            String conversationId = data.get("conversationId");
+            acknowledgeMessageDelivered(conversationId);
+        }
+
         super.onMessageReceived(remoteMessage);
+    }
+
+    private void acknowledgeMessageDelivered(String conversationId) {
+        final String convId = conversationId != null ? conversationId.trim() : "";
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String cookies = CookieManager.getInstance()
+                    .getCookie(CallNotificationHelper.APP_BASE_URL);
+                if (cookies == null || cookies.isEmpty()) {
+                    return;
+                }
+                URL url = new URL(CallNotificationHelper.APP_BASE_URL + "/api/chat/delivered");
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("Cookie", cookies);
+
+                JSONObject body = new JSONObject();
+                if (!convId.isEmpty()) {
+                    body.put("conversationId", convId);
+                }
+                byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bytes);
+                }
+                conn.getResponseCode();
+            } catch (Exception ignored) {
+                // Best-effort delivery acknowledgment.
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }).start();
     }
 
     @Override
