@@ -38,6 +38,10 @@ import {
 } from "@/lib/chat/appearance";
 import { getAppTheme, type AppThemeMode } from "@/lib/chat/themes";
 import type { SerializedThread } from "@/lib/chat/server";
+import {
+  CURRENT_APP_VERSION,
+  compareAppVersions,
+} from "@/lib/app-version";
 
 export type SettingsSection =
   | "account"
@@ -45,7 +49,8 @@ export type SettingsSection =
   | "notifications"
   | "chats"
   | "appearance"
-  | "help";
+  | "help"
+  | "app-version";
 
 export type ChatTextSize = "Small" | "Medium" | "Large";
 export type ChatBubbleStyle = "Rounded" | "Compact" | "Pill";
@@ -116,6 +121,7 @@ const SETTINGS_CATEGORIES: Array<{ id: SettingsSection; label: string }> = [
   { id: "chats", label: "Chats" },
   { id: "appearance", label: "Appearance" },
   { id: "help", label: "Help" },
+  { id: "app-version", label: "App Version" },
 ];
 
 const HELP_ARTICLES = [
@@ -422,6 +428,128 @@ export function ChatSettingsPanel({
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [copiedUserId, setCopiedUserId] = useState(false);
 
+  // App version & update check
+  const clientBuildId = process.env.NEXT_PUBLIC_BUILD_ID || CURRENT_APP_VERSION;
+  const [installedAppVersion, setInstalledAppVersion] =
+    useState<string>(CURRENT_APP_VERSION);
+  const [latestAppVersion, setLatestAppVersion] =
+    useState<string>(CURRENT_APP_VERSION);
+  const [latestBuildId, setLatestBuildId] = useState<string>(clientBuildId);
+  const [appUpdateUrl, setAppUpdateUrl] = useState<string | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateCheckNotice, setUpdateCheckNotice] = useState<string | null>(
+    null
+  );
+
+  const hasNewerVersion =
+    compareAppVersions(latestAppVersion, installedAppVersion) > 0;
+  const hasNewerBuild =
+    Boolean(latestBuildId) &&
+    Boolean(clientBuildId) &&
+    latestBuildId !== clientBuildId;
+  const updateAvailable = hasNewerVersion || hasNewerBuild;
+
+  async function checkForAppUpdates(manual = false) {
+    if (manual) {
+      setCheckingUpdates(true);
+      setUpdateCheckNotice(null);
+    }
+    try {
+      const res = await fetch("/api/app/version", { cache: "no-store" });
+      if (!res.ok) {
+        if (manual) setUpdateCheckNotice("Could not check for updates.");
+        return;
+      }
+      const data = (await res.json()) as {
+        latestVersion?: string;
+        latestBuildId?: string;
+        updateUrl?: string | null;
+      };
+      const resolvedLatest =
+        typeof data.latestVersion === "string" && data.latestVersion.trim()
+          ? data.latestVersion.trim()
+          : CURRENT_APP_VERSION;
+      const resolvedBuildId =
+        typeof data.latestBuildId === "string" && data.latestBuildId.trim()
+          ? data.latestBuildId.trim()
+          : resolvedLatest;
+      setLatestAppVersion(resolvedLatest);
+      setLatestBuildId(resolvedBuildId);
+      setAppUpdateUrl(data.updateUrl ?? null);
+      if (manual) {
+        const isNewer =
+          compareAppVersions(resolvedLatest, installedAppVersion) > 0 ||
+          resolvedBuildId !== clientBuildId;
+        setUpdateCheckNotice(
+          isNewer
+            ? `New update available (v${resolvedLatest})!`
+            : `You are on the latest version (v${installedAppVersion}) ✓`
+        );
+      }
+    } catch {
+      if (manual) setUpdateCheckNotice("Could not check for updates.");
+    } finally {
+      if (manual) setCheckingUpdates(false);
+    }
+  }
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active || typeof window === "undefined") return;
+      const nativeVer = (
+        window as unknown as {
+          HieeNativeCall?: { getAppVersion?: () => string };
+        }
+      ).HieeNativeCall?.getAppVersion?.();
+      if (typeof nativeVer === "string" && nativeVer.trim()) {
+        setInstalledAppVersion(nativeVer.trim());
+      }
+    });
+    void fetch("/api/app/version", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            latestVersion?: string;
+            latestBuildId?: string;
+            updateUrl?: string | null;
+          } | null
+        ) => {
+          if (!active || !data) return;
+          if (typeof data.latestVersion === "string" && data.latestVersion.trim()) {
+            setLatestAppVersion(data.latestVersion.trim());
+          }
+          if (typeof data.latestBuildId === "string" && data.latestBuildId.trim()) {
+            setLatestBuildId(data.latestBuildId.trim());
+          }
+          setAppUpdateUrl(data.updateUrl ?? null);
+        }
+      )
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleApplyAppUpdate() {
+    if (appUpdateUrl && typeof window !== "undefined") {
+      window.open(appUpdateUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (typeof window !== "undefined") {
+      if ("serviceWorker" in navigator) {
+        try {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((r) => r.update()));
+        } catch {
+          // Ignore SW update errors.
+        }
+      }
+      window.location.reload();
+    }
+  }
+
   async function handleSubmitSupport(event: React.FormEvent) {
     event.preventDefault();
     setSupportError(null);
@@ -430,7 +558,7 @@ export function ChatSettingsPanel({
     try {
       const diagnostics = includeDiagnostics
         ? [
-            `App Version: Hiee! 1.0`,
+            `App Version: Hiee! v${CURRENT_APP_VERSION}`,
             `Theme: ${appThemeId}`,
             typeof navigator !== "undefined"
               ? `Platform: ${navigator.platform || "unknown"}`
@@ -714,12 +842,17 @@ export function ChatSettingsPanel({
                   setSection(item.id);
                   onSetShowMobileDetail(true);
                 }}
-                className={`flex w-full items-center rounded-2xl px-4 py-2.5 text-left text-sm font-semibold transition ${active
+                className={`flex w-full items-center justify-between rounded-2xl px-4 py-2.5 text-left text-sm font-semibold transition ${active
                   ? "bg-[var(--chat-surface-strong)] text-[var(--chat-text)]"
                   : "text-[var(--chat-text)] hover:bg-[var(--chat-surface)]"
                   }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {item.id === "app-version" && updateAvailable && (
+                  <span className="rounded-full bg-[var(--chat-accent)] px-2 py-0.5 text-[10px] font-bold text-white">
+                    Update
+                  </span>
+                )}
               </button>
             );
           })}
@@ -2565,8 +2698,75 @@ export function ChatSettingsPanel({
               </div>
 
               <p className="text-xs text-[var(--chat-text-muted)]">
-                Version 1.0 · {SUPPORT_EMAIL}
+                Version {CURRENT_APP_VERSION} · {SUPPORT_EMAIL}
               </p>
+            </div>
+          )}
+
+          {/* 7. APP VERSION */}
+          {section === "app-version" && (
+            <div className="space-y-6">
+              <div>
+                <h2 className="text-lg font-extrabold tracking-tight text-[var(--chat-text)]">
+                  App Version
+                </h2>
+                <p className="mt-1 text-xs text-[var(--chat-text-muted)]">
+                  Check your installed Hiee! version and available updates.
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-[var(--chat-border)] bg-[var(--chat-surface)] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <p className="text-base font-extrabold text-[var(--chat-text)]">
+                        Hiee! v{installedAppVersion}
+                      </p>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          updateAvailable
+                            ? "bg-[var(--chat-accent)] text-white"
+                            : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                        }`}
+                      >
+                        {updateAvailable
+                          ? `Update v${latestAppVersion}`
+                          : "Latest"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-[var(--chat-text-muted)]">
+                      Installed version: v{installedAppVersion} · Latest version:
+                      v{latestAppVersion}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={checkingUpdates}
+                      onClick={() => void checkForAppUpdates(true)}
+                      className="rounded-full border border-[var(--chat-border)] bg-[var(--chat-panel-bg)] px-4 py-2 text-xs font-semibold text-[var(--chat-text)] transition hover:bg-[var(--chat-surface-hover)] disabled:opacity-50"
+                    >
+                      {checkingUpdates ? "Checking..." : "Check for updates"}
+                    </button>
+                    {updateAvailable && (
+                      <button
+                        type="button"
+                        onClick={() => void handleApplyAppUpdate()}
+                        className="rounded-full bg-[var(--chat-accent)] px-4 py-2 text-xs font-bold text-white transition hover:opacity-90"
+                      >
+                        Update now
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {updateCheckNotice && (
+                  <p className="mt-3 text-xs font-medium text-[var(--chat-accent)]">
+                    {updateCheckNotice}
+                  </p>
+                )}
+              </div>
             </div>
           )}
         </div>

@@ -880,6 +880,17 @@ public class MainActivity extends BridgeActivity {
 
     private class NativeCallBridge {
         @JavascriptInterface
+        public String getAppVersion() {
+            try {
+                return getPackageManager()
+                    .getPackageInfo(getPackageName(), 0)
+                    .versionName;
+            } catch (Exception e) {
+                return "1.0.0";
+            }
+        }
+
+        @JavascriptInterface
         public void clearPendingCallAction() {
             pendingCallActionJson = null;
         }
