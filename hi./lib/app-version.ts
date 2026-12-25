@@ -1,4 +1,5 @@
 export const CURRENT_APP_VERSION = "1.0.0";
+export const LATEST_APK_VERSION = "1.0.0";
 
 /**
  * Compares two dot-separated version strings (e.g. "1.0.1" vs "1.0.0").

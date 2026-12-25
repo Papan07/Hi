@@ -430,6 +430,7 @@ export function ChatSettingsPanel({
 
   // App version & update check
   const clientBuildId = process.env.NEXT_PUBLIC_BUILD_ID || CURRENT_APP_VERSION;
+  const [isNativeCapacitor, setIsNativeCapacitor] = useState(false);
   const [installedAppVersion, setInstalledAppVersion] =
     useState<string>(CURRENT_APP_VERSION);
   const [latestAppVersion, setLatestAppVersion] =
@@ -444,6 +445,7 @@ export function ChatSettingsPanel({
   const hasNewerVersion =
     compareAppVersions(latestAppVersion, installedAppVersion) > 0;
   const hasNewerBuild =
+    !isNativeCapacitor &&
     Boolean(latestBuildId) &&
     Boolean(clientBuildId) &&
     latestBuildId !== clientBuildId;
@@ -462,12 +464,16 @@ export function ChatSettingsPanel({
       }
       const data = (await res.json()) as {
         latestVersion?: string;
+        latestApkVersion?: string;
         latestBuildId?: string;
         updateUrl?: string | null;
       };
+      const resolvedLatestRaw = isNativeCapacitor
+        ? data.latestApkVersion || data.latestVersion
+        : data.latestVersion;
       const resolvedLatest =
-        typeof data.latestVersion === "string" && data.latestVersion.trim()
-          ? data.latestVersion.trim()
+        typeof resolvedLatestRaw === "string" && resolvedLatestRaw.trim()
+          ? resolvedLatestRaw.trim()
           : CURRENT_APP_VERSION;
       const resolvedBuildId =
         typeof data.latestBuildId === "string" && data.latestBuildId.trim()
@@ -479,7 +485,7 @@ export function ChatSettingsPanel({
       if (manual) {
         const isNewer =
           compareAppVersions(resolvedLatest, installedAppVersion) > 0 ||
-          resolvedBuildId !== clientBuildId;
+          (!isNativeCapacitor && resolvedBuildId !== clientBuildId);
         setUpdateCheckNotice(
           isNewer
             ? `New update available (v${resolvedLatest})!`
@@ -495,13 +501,19 @@ export function ChatSettingsPanel({
 
   useEffect(() => {
     let active = true;
+    let nativeBridgeAvailable = false;
     void Promise.resolve().then(() => {
       if (!active || typeof window === "undefined") return;
-      const nativeVer = (
+      const bridge = (
         window as unknown as {
           HieeNativeCall?: { getAppVersion?: () => string };
         }
-      ).HieeNativeCall?.getAppVersion?.();
+      ).HieeNativeCall;
+      nativeBridgeAvailable = Boolean(bridge?.getAppVersion);
+      if (nativeBridgeAvailable) {
+        setIsNativeCapacitor(true);
+      }
+      const nativeVer = bridge?.getAppVersion?.();
       if (typeof nativeVer === "string" && nativeVer.trim()) {
         setInstalledAppVersion(nativeVer.trim());
       }
@@ -512,13 +524,17 @@ export function ChatSettingsPanel({
         (
           data: {
             latestVersion?: string;
+            latestApkVersion?: string;
             latestBuildId?: string;
             updateUrl?: string | null;
           } | null
         ) => {
           if (!active || !data) return;
-          if (typeof data.latestVersion === "string" && data.latestVersion.trim()) {
-            setLatestAppVersion(data.latestVersion.trim());
+          const resolvedRaw = nativeBridgeAvailable
+            ? data.latestApkVersion || data.latestVersion
+            : data.latestVersion;
+          if (typeof resolvedRaw === "string" && resolvedRaw.trim()) {
+            setLatestAppVersion(resolvedRaw.trim());
           }
           if (typeof data.latestBuildId === "string" && data.latestBuildId.trim()) {
             setLatestBuildId(data.latestBuildId.trim());
@@ -535,6 +551,12 @@ export function ChatSettingsPanel({
   async function handleApplyAppUpdate() {
     if (appUpdateUrl && typeof window !== "undefined") {
       window.open(appUpdateUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (isNativeCapacitor) {
+      setUpdateCheckNotice(
+        `v${latestAppVersion} is available, but no APK download link is published yet.`
+      );
       return;
     }
     if (typeof window !== "undefined") {
