@@ -7,7 +7,89 @@ import type {
   CallPeerInfo,
   CallStatus,
   CallType,
+  ConferenceParticipant,
 } from "@/components/chat/use-webrtc-call";
+
+function RemoteAudioSink({
+  stream,
+  muted,
+}: {
+  stream: MediaStream | null;
+  muted: boolean;
+}) {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.srcObject = stream ?? null;
+    el.muted = muted;
+    if (stream) {
+      void el.play().catch(() => {});
+    }
+  }, [stream, muted]);
+  return <audio ref={audioRef} autoPlay />;
+}
+
+function ConferenceVideoTile({
+  participant,
+  videoFitCover,
+}: {
+  participant: ConferenceParticipant;
+  videoFitCover: boolean;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const hasVideo = Boolean(
+    participant.remoteStream &&
+      participant.remoteStream.getVideoTracks().length > 0
+  );
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.srcObject = participant.remoteStream ?? null;
+    if (participant.remoteStream) {
+      void el.play().catch(() => {});
+    }
+  }, [participant.remoteStream]);
+
+  return (
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black/30">
+      {participant.remoteStream && (
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          className={`h-full w-full transition-opacity ${
+            videoFitCover ? "object-cover" : "object-contain bg-black"
+          } ${hasVideo ? "opacity-100" : "opacity-0"}`}
+        />
+      )}
+      {!hasVideo && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[var(--chat-rail-bg,#452F56)]/80">
+          <div
+            className={`flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarGradient(participant.peer.id)} text-lg font-bold text-[#232234] shadow-lg`}
+          >
+            <AvatarContent
+              avatarUrl={participant.peer.avatarUrl}
+              name={participant.peer.name}
+              initials={participant.peer.initials}
+            />
+          </div>
+          <span className="text-xs font-medium text-white/80">
+            {participant.status === "outgoing"
+              ? participant.ringing
+                ? "Ringing..."
+                : "Calling..."
+              : "Camera off"}
+          </span>
+        </div>
+      )}
+      <span className="pointer-events-none absolute bottom-2.5 left-3 rounded-full bg-black/50 px-2.5 py-0.5 text-xs font-semibold text-white backdrop-blur-xs">
+        {participant.peer.name}
+      </span>
+    </div>
+  );
+}
 
 export interface CallInviteContact {
   id: string;
@@ -23,6 +105,7 @@ interface WebRtcCallOverlayProps {
   status: CallStatus;
   callType: CallType;
   peer: CallPeerInfo | null;
+  participants?: ConferenceParticipant[];
   peerOnline?: boolean;
   peerRinging?: boolean;
   micMuted: boolean;
@@ -43,6 +126,7 @@ interface WebRtcCallOverlayProps {
   onToggleMinimize?: (minimized: boolean) => void;
   onOpenCallChat?: () => void;
   contacts?: CallInviteContact[];
+  onAddParticipant?: (contact: CallInviteContact) => Promise<void> | void;
   onInviteContactToCall?: (
     threadId: string,
     inviteText: string
@@ -62,6 +146,7 @@ export function WebRtcCallOverlay({
   status,
   callType,
   peer,
+  participants = [],
   peerOnline = false,
   peerRinging = false,
   micMuted,
@@ -82,6 +167,7 @@ export function WebRtcCallOverlay({
   onToggleMinimize,
   onOpenCallChat,
   contacts = [],
+  onAddParticipant,
   onInviteContactToCall,
   onCallContactInstead,
 }: WebRtcCallOverlayProps) {
@@ -342,6 +428,21 @@ export function WebRtcCallOverlay({
         : "Calling..."
       : formatDuration(elapsedSeconds);
   const speakerActive = hasNativeSpeakerBridge ? speakerOn : !speakerMuted;
+  const activeParticipants: ConferenceParticipant[] =
+    participants.length > 0
+      ? participants
+      : [
+          {
+            peer,
+            status: status === "connected" ? "connected" : "outgoing",
+            ringing: isRinging,
+            remoteStream,
+          },
+        ];
+  const isConference = activeParticipants.length > 1;
+  const displayTitle = isConference
+    ? `${peer.name} + ${activeParticipants.length - 1}`
+    : peer.name;
   const themeCardStyle = {
     background:
       "color-mix(in srgb, var(--chat-rail-bg, #452F56) 72%, rgba(16, 16, 26, 0.85))",
@@ -351,7 +452,21 @@ export function WebRtcCallOverlay({
       "color-mix(in srgb, var(--chat-rail-bg, #452F56) 62%, rgba(14, 14, 22, 0.78))",
   };
 
-  const persistentAudioSink = <audio ref={remoteAudioRef} autoPlay />;
+  const audioMutedNow = hasNativeSpeakerBridge ? false : speakerMuted;
+  const persistentAudioSink =
+    participants.length > 0 ? (
+      <>
+        {participants.map((p) => (
+          <RemoteAudioSink
+            key={p.peer.id}
+            stream={p.remoteStream}
+            muted={audioMutedNow}
+          />
+        ))}
+      </>
+    ) : (
+      <audio ref={remoteAudioRef} autoPlay />
+    );
 
   const addCallSheet = addCallOpen ? (
     <div
@@ -440,47 +555,78 @@ export function WebRtcCallOverlay({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1.5">
-                      {onInviteContactToCall && (
-                        <button
-                          type="button"
-                          disabled={invited}
-                          onClick={async () => {
-                            const url =
-                              typeof window !== "undefined"
-                                ? `${window.location.origin}/chat?call=${encodeURIComponent(peer.conversationId)}`
-                                : `/chat?call=${encodeURIComponent(peer.conversationId)}`;
-                            await onInviteContactToCall(
-                              contact.id,
-                              `📞 Join my ${callType} call on Hiee!: ${url}`
-                            );
-                            setInvitedThreadIds((prev) => {
-                              const next = new Set(prev);
-                              next.add(contact.id);
-                              return next;
-                            });
-                            showNotice(`Invited ${contact.name}`);
-                          }}
-                          className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
-                            invited
-                              ? "bg-emerald-500/25 text-emerald-200"
-                              : "bg-white/15 text-white hover:bg-white/25"
-                          }`}
-                        >
-                          {invited ? "Invited ✓" : "Invite"}
-                        </button>
-                      )}
-                      {onCallContactInstead && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAddCallOpen(false);
-                            onCallContactInstead(contact);
-                          }}
-                          className="rounded-full bg-[var(--chat-accent,#4B6396)] px-3 py-1.5 text-[11px] font-bold text-white transition hover:opacity-90"
-                        >
-                          Call
-                        </button>
-                      )}
+                      {(() => {
+                        const existingParticipant = activeParticipants.find(
+                          (p) => p.peer.peerId === contact.peerId
+                        );
+                        if (existingParticipant) {
+                          return (
+                            <span className="rounded-full bg-emerald-500/25 px-3 py-1.5 text-[11px] font-bold text-emerald-200">
+                              {existingParticipant.status === "connected"
+                                ? "In call ✓"
+                                : "Ringing..."}
+                            </span>
+                          );
+                        }
+                        return (
+                          <>
+                            {onAddParticipant && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onAddParticipant(contact);
+                                  setAddCallOpen(false);
+                                  showNotice(`Calling ${contact.name}...`);
+                                }}
+                                className="rounded-full bg-[var(--chat-accent,#4B6396)] px-3.5 py-1.5 text-[11px] font-bold text-white transition hover:opacity-90"
+                              >
+                                Add to call
+                              </button>
+                            )}
+                            {!onAddParticipant && onCallContactInstead && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAddCallOpen(false);
+                                  onCallContactInstead(contact);
+                                }}
+                                className="rounded-full bg-[var(--chat-accent,#4B6396)] px-3 py-1.5 text-[11px] font-bold text-white transition hover:opacity-90"
+                              >
+                                Call
+                              </button>
+                            )}
+                            {onInviteContactToCall && (
+                              <button
+                                type="button"
+                                disabled={invited}
+                                onClick={async () => {
+                                  const url =
+                                    typeof window !== "undefined"
+                                      ? `${window.location.origin}/chat?call=${encodeURIComponent(peer.conversationId)}`
+                                      : `/chat?call=${encodeURIComponent(peer.conversationId)}`;
+                                  await onInviteContactToCall(
+                                    contact.id,
+                                    `📞 Join my ${callType} call on Hiee!: ${url}`
+                                  );
+                                  setInvitedThreadIds((prev) => {
+                                    const next = new Set(prev);
+                                    next.add(contact.id);
+                                    return next;
+                                  });
+                                  showNotice(`Invited ${contact.name}`);
+                                }}
+                                className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+                                  invited
+                                    ? "bg-emerald-500/25 text-emerald-200"
+                                    : "bg-white/15 text-white hover:bg-white/25"
+                                }`}
+                              >
+                                {invited ? "Sent ✓" : "Link"}
+                              </button>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
                 );
@@ -914,56 +1060,75 @@ export function WebRtcCallOverlay({
       >
         {persistentAudioSink}
 
-        {/* Fullscreen Video Layer: Your camera while calling/waiting, or Peer's video once connected */}
-        <div
-          onClick={() => setControlsHidden((prev) => !prev)}
-          className="absolute inset-0 cursor-pointer"
-        >
-          {mainStream && (
-            <video
-              ref={mainVideoRef}
-              autoPlay
-              playsInline
-              muted={showingSelfMain}
-              className={`h-full w-full transition-opacity duration-300 ${
-                videoFitCover ? "object-cover" : "object-contain bg-black"
-              } ${showingSelfMain ? "-scale-x-100" : ""} ${
-                mainHasVideo ? "opacity-100" : "opacity-0"
-              }`}
-            />
-          )}
+        {/* Fullscreen Video Layer: Conference Grid when 2+ peers, otherwise 1-to-1 WhatsApp layout */}
+        {isConference ? (
+          <div
+            onClick={() => setControlsHidden((prev) => !prev)}
+            className={`absolute inset-0 grid cursor-pointer gap-2 p-2 pt-20 pb-28 ${
+              activeParticipants.length === 2
+                ? "grid-cols-1 sm:grid-cols-2"
+                : "grid-cols-2"
+            }`}
+          >
+            {activeParticipants.map((participant) => (
+              <ConferenceVideoTile
+                key={participant.peer.id}
+                participant={participant}
+                videoFitCover={videoFitCover}
+              />
+            ))}
+          </div>
+        ) : (
+          <div
+            onClick={() => setControlsHidden((prev) => !prev)}
+            className="absolute inset-0 cursor-pointer"
+          >
+            {mainStream && (
+              <video
+                ref={mainVideoRef}
+                autoPlay
+                playsInline
+                muted={showingSelfMain}
+                className={`h-full w-full transition-opacity duration-300 ${
+                  videoFitCover ? "object-cover" : "object-contain bg-black"
+                } ${showingSelfMain ? "-scale-x-100" : ""} ${
+                  mainHasVideo ? "opacity-100" : "opacity-0"
+                }`}
+              />
+            )}
 
-          {!mainHasVideo && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <div className="flex flex-col items-center">
-                <div
-                  className={`flex h-28 w-28 items-center justify-center rounded-full bg-gradient-to-br ${avatarBg} text-3xl font-bold text-[#232234] shadow-2xl ring-8 ring-white/10`}
-                >
-                  {showingSelfMain ? (
-                    "You"
-                  ) : (
-                    <AvatarContent
-                      avatarUrl={peer.avatarUrl}
-                      name={peer.name}
-                      initials={peer.initials}
-                    />
-                  )}
+            {!mainHasVideo && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <div className="flex flex-col items-center">
+                  <div
+                    className={`flex h-28 w-28 items-center justify-center rounded-full bg-gradient-to-br ${avatarBg} text-3xl font-bold text-[#232234] shadow-2xl ring-8 ring-white/10`}
+                  >
+                    {showingSelfMain ? (
+                      "You"
+                    ) : (
+                      <AvatarContent
+                        avatarUrl={peer.avatarUrl}
+                        name={peer.name}
+                        initials={peer.initials}
+                      />
+                    )}
+                  </div>
+                  <p className="mt-4 text-sm font-medium text-white/80">
+                    {showingSelfMain
+                      ? cameraOff
+                        ? "Camera is off"
+                        : "Starting camera..."
+                      : status === "outgoing"
+                        ? isRinging
+                          ? `Ringing ${peer.name}...`
+                          : `Calling ${peer.name}...`
+                        : "Waiting for camera video..."}
+                  </p>
                 </div>
-                <p className="mt-4 text-sm font-medium text-white/80">
-                  {showingSelfMain
-                    ? cameraOff
-                      ? "Camera is off"
-                      : "Starting camera..."
-                    : status === "outgoing"
-                      ? isRinging
-                        ? `Ringing ${peer.name}...`
-                        : `Calling ${peer.name}...`
-                      : "Waiting for camera video..."}
-                </p>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
         {/* Subtle Top Legibility Scrim */}
         {!controlsHidden && (
@@ -1033,7 +1198,7 @@ export function WebRtcCallOverlay({
             <div className="min-w-0 px-2 text-center">
               <div className="flex items-center justify-center gap-1.5">
                 <h2 className="truncate text-base font-bold tracking-tight text-white drop-shadow sm:text-lg">
-                  {peer.name}
+                  {displayTitle}
                 </h2>
                 {micMuted && (
                   <span className="rounded-full bg-[#D93848] px-2 py-0.5 text-[10px] font-bold text-white">
@@ -1163,17 +1328,21 @@ export function WebRtcCallOverlay({
           </div>
         )}
 
-        {/* Movable Popup Video Card (once peer video arrives; drag anywhere, tap to swap Fullscreen <-> Popup) */}
-        {hasRemoteVideoTrack && (
+        {/* Movable Popup Video Card (once peer video arrives or in conference; drag anywhere, tap to swap) */}
+        {(hasRemoteVideoTrack || isConference) && (
           <div
             ref={pipCardRef}
             onPointerDown={beginPipDrag}
             onPointerMove={movePipDrag}
             onPointerUp={(e) =>
-              endPipDrag(e, () => setSwapVideos((prev) => !prev))
+              endPipDrag(e, () => {
+                if (!isConference) setSwapVideos((prev) => !prev);
+              })
             }
             onPointerCancel={(e) =>
-              endPipDrag(e, () => setSwapVideos((prev) => !prev))
+              endPipDrag(e, () => {
+                if (!isConference) setSwapVideos((prev) => !prev);
+              })
             }
             style={{
               touchAction: "none",
@@ -1184,7 +1353,7 @@ export function WebRtcCallOverlay({
             role="button"
             tabIndex={0}
             onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
+              if ((e.key === "Enter" || e.key === " ") && !isConference) {
                 e.preventDefault();
                 setSwapVideos((prev) => !prev);
               }
@@ -1194,21 +1363,29 @@ export function WebRtcCallOverlay({
               pipPos ? "" : "right-4 bottom-28 sm:right-8 sm:bottom-28"
             }`}
           >
-            {popupStream && (
+            {(isConference ? localStream : popupStream) && (
               <video
                 ref={popupVideoRef}
                 autoPlay
                 playsInline
-                muted={!showingSelfMain}
+                muted={isConference ? true : !showingSelfMain}
                 className={`h-full w-full object-cover transition-opacity ${
-                  !showingSelfMain ? "-scale-x-100" : ""
-                } ${popupHasVideo ? "opacity-100" : "opacity-0"}`}
+                  isConference || !showingSelfMain ? "-scale-x-100" : ""
+                } ${
+                  (isConference
+                    ? hasLocalVideoTrack && !cameraOff
+                    : popupHasVideo)
+                    ? "opacity-100"
+                    : "opacity-0"
+                }`}
               />
             )}
-            {!popupHasVideo && (
+            {!(isConference
+              ? hasLocalVideoTrack && !cameraOff
+              : popupHasVideo) && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-[var(--chat-rail-bg,#452F56)]">
                 <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/15 text-sm font-bold text-white">
-                  {showingSelfMain ? peer.initials : "You"}
+                  {!isConference && showingSelfMain ? peer.initials : "You"}
                 </div>
                 <span className="text-[11px] font-medium text-white/85">
                   Camera off
@@ -1216,36 +1393,38 @@ export function WebRtcCallOverlay({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSwapVideos((prev) => !prev);
-              }}
-              aria-label="Swap fullscreen and popup video"
-              title="Swap fullscreen"
-              className="absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-xs transition hover:bg-black/75"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                className="h-3.5 w-3.5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.1"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+            {!isConference && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSwapVideos((prev) => !prev);
+                }}
+                aria-label="Swap fullscreen and popup video"
+                title="Swap fullscreen"
+                className="absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-xs transition hover:bg-black/75"
               >
-                <polyline points="16 3 21 3 21 8" />
-                <line x1="4" y1="20" x2="21" y2="3" />
-                <polyline points="21 16 21 21 16 21" />
-                <line x1="15" y1="15" x2="21" y2="21" />
-                <line x1="4" y1="4" x2="9" y2="9" />
-              </svg>
-            </button>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  className="h-3.5 w-3.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.1"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="16 3 21 3 21 8" />
+                  <line x1="4" y1="20" x2="21" y2="3" />
+                  <polyline points="21 16 21 21 16 21" />
+                  <line x1="15" y1="15" x2="21" y2="21" />
+                  <line x1="4" y1="4" x2="9" y2="9" />
+                </svg>
+              </button>
+            )}
 
             <span className="pointer-events-none absolute right-2 bottom-2 left-2.5 truncate text-xs font-semibold text-white drop-shadow">
-              {showingSelfMain ? peer.name : "You"}
+              {!isConference && showingSelfMain ? peer.name : "You"}
             </span>
           </div>
         )}
@@ -1508,7 +1687,7 @@ export function WebRtcCallOverlay({
         <div className="min-w-0 px-2 text-center">
           <div className="flex items-center justify-center gap-1.5">
             <h2 className="truncate text-lg font-bold tracking-tight text-white">
-              {peer.name}
+              {displayTitle}
             </h2>
             {micMuted && (
               <span className="rounded-full bg-[#D93848] px-2 py-0.5 text-[10px] font-bold text-white">
@@ -1571,23 +1750,56 @@ export function WebRtcCallOverlay({
         </div>
       )}
 
-      {/* Center Large Circular Avatar */}
+      {/* Center Large Circular Avatar (1-on-1) or Participant Grid (Conference) */}
       <div className="relative z-10 flex flex-1 flex-col items-center justify-center py-4">
-        <div
-          className={`flex h-44 w-44 items-center justify-center rounded-full bg-white/[0.08] p-4 shadow-2xl ring-1 ring-white/15 sm:h-48 sm:w-48 ${
-            status === "outgoing" ? "animate-pulse" : ""
-          }`}
-        >
-          <div
-            className={`flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br ${avatarBg} text-4xl font-bold text-[#232234] shadow-inner`}
-          >
-            <AvatarContent
-              avatarUrl={peer.avatarUrl}
-              name={peer.name}
-              initials={peer.initials}
-            />
+        {isConference ? (
+          <div className="grid w-full max-w-sm grid-cols-2 gap-4 px-2">
+            {activeParticipants.map((participant) => (
+              <div
+                key={participant.peer.id}
+                className="flex flex-col items-center rounded-3xl border border-white/12 bg-white/[0.06] p-4 backdrop-blur-md"
+              >
+                <div
+                  className={`flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarGradient(participant.peer.id)} text-xl font-bold text-[#232234] shadow-lg ${
+                    participant.status === "outgoing" ? "animate-pulse" : ""
+                  }`}
+                >
+                  <AvatarContent
+                    avatarUrl={participant.peer.avatarUrl}
+                    name={participant.peer.name}
+                    initials={participant.peer.initials}
+                  />
+                </div>
+                <p className="mt-2.5 max-w-full truncate text-xs font-bold text-white">
+                  {participant.peer.name}
+                </p>
+                <p className="mt-0.5 text-[11px] text-white/70">
+                  {participant.status === "connected"
+                    ? "Connected"
+                    : participant.ringing
+                      ? "Ringing..."
+                      : "Calling..."}
+                </p>
+              </div>
+            ))}
           </div>
-        </div>
+        ) : (
+          <div
+            className={`flex h-44 w-44 items-center justify-center rounded-full bg-white/[0.08] p-4 shadow-2xl ring-1 ring-white/15 sm:h-48 sm:w-48 ${
+              status === "outgoing" ? "animate-pulse" : ""
+            }`}
+          >
+            <div
+              className={`flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br ${avatarBg} text-4xl font-bold text-[#232234] shadow-inner`}
+            >
+              <AvatarContent
+                avatarUrl={peer.avatarUrl}
+                name={peer.name}
+                initials={peer.initials}
+              />
+            </div>
+          </div>
+        )}
 
         {/* Optional Keypad Popover */}
         {keypadOpen && (

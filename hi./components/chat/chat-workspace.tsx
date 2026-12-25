@@ -4185,6 +4185,7 @@ export function ChatWorkspace({
         status={webrtc.status}
         callType={webrtc.callType}
         peer={webrtc.peer}
+        participants={webrtc.participants}
         peerOnline={
           webrtc.peer ? onlineUserIds.has(webrtc.peer.id) : false
         }
@@ -4276,6 +4277,16 @@ export function ChatWorkspace({
             avatarUrl: t.avatarUrl,
             online: onlineUserIds.has(t.peerId),
           }))}
+        onAddParticipant={async (contact) => {
+          await webrtc.addParticipant({
+            id: contact.peerId,
+            name: contact.name,
+            handle: contact.handle,
+            initials: contact.initials,
+            avatarUrl: contact.avatarUrl ?? null,
+            conversationId: contact.id,
+          });
+        }}
         onInviteContactToCall={async (threadId, inviteText) => {
           const res = await fetch(`/api/chat/threads/${threadId}/messages`, {
             method: "POST",
