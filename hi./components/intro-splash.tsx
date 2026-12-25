@@ -372,14 +372,6 @@ export function IntroSplash() {
             </div>
           </div>
         </div>
-
-        {/* Subtitle fading in cleanly */}
-        <p
-          className="intro-char-pop mt-4 text-xs font-semibold uppercase tracking-[0.26em] text-[#58486B]/80 sm:text-sm"
-          style={{ animationDelay: "2.15s" }}
-        >
-          Instant messages. Real connections.
-        </p>
       </div>
     </div>
   );
