@@ -192,4 +192,35 @@ final class CallNotificationHelper {
     static void cancelCallNotification(Context ctx) {
         NotificationManagerCompat.from(ctx).cancel(CALL_NOTIFICATION_ID);
     }
+
+    static void showMessageNotification(
+        Context ctx,
+        String title,
+        String body,
+        String conversationId
+    ) {
+        if (isAppForeground) return;
+        if (!hasNotificationPermission(ctx)) return;
+        ensureChannels(ctx);
+
+        String displayTitle =
+            (title != null && !title.trim().isEmpty()) ? title.trim() : "Hiee!";
+        String displayBody =
+            (body != null && !body.trim().isEmpty()) ? body.trim() : "New message";
+        String tag =
+            (conversationId != null && !conversationId.trim().isEmpty())
+                ? "hiee-msg-" + conversationId.trim()
+                : "hiee-msg-chat";
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, MSG_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(displayTitle)
+            .setContentText(displayBody)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setContentIntent(createOpenAppIntent(ctx));
+
+        NotificationManagerCompat.from(ctx).notify(tag, MSG_NOTIFICATION_ID, builder.build());
+    }
 }

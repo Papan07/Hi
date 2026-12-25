@@ -26,6 +26,7 @@ model User {
   chatSettings         Json?     @map("chat_settings")
   appearanceSettings   Json?     @map("appearance_settings")
   blockedUserIds       String[]  @default([]) @map("blocked_user_ids")
+  lastSeenAt           DateTime? @map("last_seen_at")
   emailVerifiedAt      DateTime? @map("email_verified_at")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")

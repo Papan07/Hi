@@ -144,11 +144,12 @@ async function sendFcmPush(
 
   const staleTokens: string[] = [];
   const isCallSignal = payload.kind === "call" || payload.kind === "call_cancel";
-  const channelId = isCallSignal ? "hiee_calls" : "hiee_messages";
 
   await Promise.all(
     tokens.map(async (token) => {
       try {
+        // Always send data-only FCM so HieeFirebaseMessagingService.onMessageReceived()
+        // runs even when the app is in background/killed (allowing delivery acks + custom UI).
         const messageBody = isCallSignal
           ? {
               token,
@@ -167,10 +168,6 @@ async function sendFcmPush(
             }
           : {
               token,
-              notification: {
-                title: payload.title,
-                body: payload.body,
-              },
               data: {
                 kind: payload.kind,
                 title: payload.title,
@@ -182,11 +179,6 @@ async function sendFcmPush(
               android: {
                 priority: "HIGH",
                 ttl: "86400s",
-                notification: {
-                  channel_id: channelId,
-                  sound: "default",
-                  tag: `hiee-msg-${payload.conversationId}`,
-                },
               },
             };
 

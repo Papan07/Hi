@@ -43,6 +43,17 @@ public class HieeFirebaseMessagingService extends MessagingService {
         if ("message".equals(kind) || kind == null) {
             String conversationId = data.get("conversationId");
             acknowledgeMessageDelivered(conversationId);
+            String title = data.get("title");
+            String body = data.get("body");
+            if (remoteMessage.getNotification() == null) {
+                CallNotificationHelper.showMessageNotification(
+                    this,
+                    title,
+                    body,
+                    conversationId
+                );
+                return;
+            }
         }
 
         super.onMessageReceived(remoteMessage);

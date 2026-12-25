@@ -361,6 +361,9 @@ export function ChatWorkspace({
   const [typingByThread, setTypingByThread] = useState<Record<string, boolean>>(
     {}
   );
+  const [lastSeenByPeerId, setLastSeenByPeerId] = useState<
+    Record<string, string>
+  >({});
 
   // User note & menu controls
   const [myNote, setMyNote] = useState(
@@ -450,6 +453,45 @@ export function ChatWorkspace({
     });
   }
 
+  function formatLastSeen(iso: string | null | undefined): string | null {
+    if (!isClient || !iso) return null;
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) return null;
+    const now = new Date();
+    const diffMs = now.getTime() - parsed.getTime();
+    if (diffMs < 60_000) {
+      return "last seen just now";
+    }
+    const timeStr = parsed.toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    const sameDay =
+      parsed.getFullYear() === now.getFullYear() &&
+      parsed.getMonth() === now.getMonth() &&
+      parsed.getDate() === now.getDate();
+    if (sameDay) {
+      return `last seen today at ${timeStr}`;
+    }
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    const isYesterday =
+      parsed.getFullYear() === yesterday.getFullYear() &&
+      parsed.getMonth() === yesterday.getMonth() &&
+      parsed.getDate() === yesterday.getDate();
+    if (isYesterday) {
+      return `last seen yesterday at ${timeStr}`;
+    }
+    if (diffMs < 7 * 24 * 60 * 60 * 1000) {
+      const weekday = parsed.toLocaleDateString([], { weekday: "short" });
+      return `last seen ${weekday} at ${timeStr}`;
+    }
+    const dateStr = parsed.toLocaleDateString([], {
+      month: "short",
+      day: "numeric",
+    });
+    return `last seen ${dateStr}`;
+  }
   function formatLocalThreadTime(
     iso: string | null | undefined,
     fallback: string
@@ -1525,6 +1567,86 @@ export function ChatWorkspace({
     items.some((s) => !s.viewedByMe)
   ).length;
 
+  const isActivelyViewingThread = useCallback((threadId: string | null) => {
+    if (!threadId) return false;
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState !== "visible"
+    ) {
+      return false;
+    }
+    if (navSectionRef.current !== "chats") {
+      return false;
+    }
+    if (
+      typeof window !== "undefined" &&
+      window.innerWidth < 768 &&
+      !mobileShowChatRef.current
+    ) {
+      return false;
+    }
+    return selectedIdRef.current === threadId;
+  }, []);
+
+  const loadMessages = useCallback(
+    async (threadId: string, silent = false, markAsRead?: boolean) => {
+      if (!silent) setLoadingThread(true);
+      try {
+        const activelyViewing =
+          markAsRead ?? isActivelyViewingThread(threadId);
+        const shouldMarkRead = activelyViewing && readReceiptsEnabledRef.current;
+        const qs = shouldMarkRead ? "" : "?skipRead=1";
+        const response = await fetch(
+          `/api/chat/threads/${threadId}/messages${qs}`,
+          {
+            cache: "no-store",
+          }
+        );
+        if (!response.ok) return;
+        const data = (await response.json()) as {
+          messages: SerializedMessage[];
+          pinnedMessageId: string | null;
+          pinnedText: string | null;
+        };
+        setMessagesByThread((prev) => ({
+          ...prev,
+          [threadId]: data.messages,
+        }));
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === threadId
+              ? {
+                ...t,
+                unreadCount: activelyViewing ? 0 : t.unreadCount,
+                pinnedMessageId: data.pinnedMessageId,
+                pinnedText: data.pinnedText,
+              }
+              : t
+          )
+        );
+      } finally {
+        if (!silent) setLoadingThread(false);
+      }
+    },
+    [isActivelyViewingThread]
+  );
+
+  const refreshThreads = useCallback(async () => {
+    try {
+      const response = await fetch("/api/chat/threads", {
+        cache: "no-store",
+      });
+      if (!response.ok) return;
+      const data = (await response.json()) as { threads: SerializedThread[] };
+      setThreads(data.threads);
+      setBlockedThreadIds(
+        new Set(data.threads.filter((t) => t.blockedByMe).map((t) => t.id))
+      );
+    } catch {
+      // Ignore transient background poll errors.
+    }
+  }, []);
+
   const checkPendingCall = useCallback(async () => {
     try {
       const res = await fetch("/api/chat/calls/pending", { cache: "no-store" });
@@ -1644,12 +1766,20 @@ export function ChatWorkspace({
     const handleOnline = () => {
       acknowledgeDelivered();
       void loadStatuses();
+      void refreshThreads();
+      if (selectedIdRef.current && isActivelyViewingThread(selectedIdRef.current)) {
+        void loadMessages(selectedIdRef.current, true, true);
+      }
       void checkPendingCall();
     };
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         acknowledgeDelivered();
         void loadStatuses();
+        void refreshThreads();
+        if (selectedIdRef.current && isActivelyViewingThread(selectedIdRef.current)) {
+          void loadMessages(selectedIdRef.current, true, true);
+        }
         if (!consumePendingCallAction()) {
           void checkPendingCall();
         }
@@ -1665,7 +1795,7 @@ export function ChatWorkspace({
       document.removeEventListener("visibilitychange", handleVisibility);
       cleanupPush?.();
     };
-  }, [acknowledgeDelivered, checkPendingCall, loadStatuses]);
+  }, [acknowledgeDelivered, checkPendingCall, isActivelyViewingThread, loadMessages, loadStatuses, refreshThreads]);
 
   useEffect(() => {
     const active = webrtc.status === "outgoing" || webrtc.status === "connected";
@@ -1782,86 +1912,6 @@ export function ChatWorkspace({
     if (activeTab === "people") return !thread.isSelf;
     return true;
   });
-
-  const isActivelyViewingThread = useCallback((threadId: string | null) => {
-    if (!threadId) return false;
-    if (
-      typeof document !== "undefined" &&
-      document.visibilityState !== "visible"
-    ) {
-      return false;
-    }
-    if (navSectionRef.current !== "chats") {
-      return false;
-    }
-    if (
-      typeof window !== "undefined" &&
-      window.innerWidth < 768 &&
-      !mobileShowChatRef.current
-    ) {
-      return false;
-    }
-    return selectedIdRef.current === threadId;
-  }, []);
-
-  const loadMessages = useCallback(
-    async (threadId: string, silent = false, markAsRead?: boolean) => {
-      if (!silent) setLoadingThread(true);
-      try {
-        const activelyViewing =
-          markAsRead ?? isActivelyViewingThread(threadId);
-        const shouldMarkRead = activelyViewing && readReceiptsEnabledRef.current;
-        const qs = shouldMarkRead ? "" : "?skipRead=1";
-        const response = await fetch(
-          `/api/chat/threads/${threadId}/messages${qs}`,
-          {
-            cache: "no-store",
-          }
-        );
-        if (!response.ok) return;
-        const data = (await response.json()) as {
-          messages: SerializedMessage[];
-          pinnedMessageId: string | null;
-          pinnedText: string | null;
-        };
-        setMessagesByThread((prev) => ({
-          ...prev,
-          [threadId]: data.messages,
-        }));
-        setThreads((prev) =>
-          prev.map((t) =>
-            t.id === threadId
-              ? {
-                ...t,
-                unreadCount: activelyViewing ? 0 : t.unreadCount,
-                pinnedMessageId: data.pinnedMessageId,
-                pinnedText: data.pinnedText,
-              }
-              : t
-          )
-        );
-      } finally {
-        if (!silent) setLoadingThread(false);
-      }
-    },
-    [isActivelyViewingThread]
-  );
-
-  const refreshThreads = useCallback(async () => {
-    try {
-      const response = await fetch("/api/chat/threads", {
-        cache: "no-store",
-      });
-      if (!response.ok) return;
-      const data = (await response.json()) as { threads: SerializedThread[] };
-      setThreads(data.threads);
-      setBlockedThreadIds(
-        new Set(data.threads.filter((t) => t.blockedByMe).map((t) => t.id))
-      );
-    } catch {
-      // Ignore transient background poll errors.
-    }
-  }, []);
 
   const handleBlockThread = useCallback(
     async (threadId: string) => {
@@ -2424,15 +2474,37 @@ export function ChatWorkspace({
       setSocketConnected(subscribed);
       if (subscribed) {
         acknowledgeDelivered();
+        void refreshThreads();
+        if (selectedIdRef.current && isActivelyViewingThread(selectedIdRef.current)) {
+          void loadMessages(selectedIdRef.current, true, true);
+        }
       }
     });
 
     presenceChannel.on("presence", { event: "sync" }, () => {
       const state = presenceChannel.presenceState();
+      const prevOnline = onlineUserIdsRef.current;
       const nextOnline = new Set<string>(Object.keys(state));
       nextOnline.add(user.id);
       onlineUserIdsRef.current = nextOnline;
       setOnlineUserIds(nextOnline);
+
+      const newlyOfflinePeers: string[] = [];
+      for (const id of prevOnline) {
+        if (id !== user.id && !nextOnline.has(id)) {
+          newlyOfflinePeers.push(id);
+        }
+      }
+      if (newlyOfflinePeers.length > 0) {
+        const nowIso = new Date().toISOString();
+        setLastSeenByPeerId((prev) => {
+          const next = { ...prev };
+          for (const pid of newlyOfflinePeers) {
+            next[pid] = nowIso;
+          }
+          return next;
+        });
+      }
 
       setThreads((currentThreads) => {
         const offlineThreadIds = currentThreads
@@ -2473,6 +2545,43 @@ export function ChatWorkspace({
     };
   }, [acknowledgeDelivered, isActivelyViewingThread, loadMessages, loadStatuses, refreshThreads, user.id]);
 
+  // Persist user's lastSeenAt timestamp while active and when leaving/hiding the app
+  useEffect(() => {
+    const pingLastSeen = (useBeacon = false) => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      if (useBeacon && typeof navigator !== "undefined" && navigator.sendBeacon) {
+        navigator.sendBeacon("/api/chat/last-seen");
+        return;
+      }
+      void fetch("/api/chat/last-seen", {
+        method: "POST",
+        keepalive: true,
+      }).catch(() => {});
+    };
+
+    pingLastSeen(false);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        pingLastSeen(false);
+      }
+    }, 60_000);
+
+    const handleVisibility = () => {
+      pingLastSeen(document.visibilityState === "hidden");
+    };
+    const handlePageHide = () => {
+      pingLastSeen(true);
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("pagehide", handlePageHide);
+    };
+  }, []);
+
   // Mark unread messages as read only when the user is actually viewing that chat in the foreground
   useEffect(() => {
     const syncActiveViewReceipts = () => {
@@ -2490,6 +2599,22 @@ export function ChatWorkspace({
       document.removeEventListener("visibilitychange", syncActiveViewReceipts);
     };
   }, [isActivelyViewingThread, loadMessages, mobileShowChat, navSection, selectedId, threads]);
+
+  const hasPendingReceiptSync =
+    threads.some((t) => !t.isSelf && t.lastMessageSenderIsMe && !t.lastMessageRead) ||
+    activeMessages.some((m) => m.sender === "me" && !m.id.startsWith("temp_") && !m.read);
+
+  useEffect(() => {
+    if (!hasPendingReceiptSync) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      void refreshThreads();
+      if (selectedId && isActivelyViewingThread(selectedId)) {
+        void loadMessages(selectedId, true, true);
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [hasPendingReceiptSync, isActivelyViewingThread, loadMessages, refreshThreads, selectedId]);
 
   useEffect(() => {
     if (socketConnected) return;
@@ -5367,10 +5492,26 @@ export function ChatWorkspace({
                             ? "typing..."
                             : activeThread.isSelf
                               ? activeThread.statusText
-                              : activeThread.noteText
-                                ? activeThread.noteText
-                                : `${activeThread.handle} · ${isThreadPeerOnline ? "online" : "offline"
-                                }`}
+                              : isThreadPeerOnline
+                                ? "online"
+                                : (() => {
+                                    const canShowLastSeen =
+                                      showOnlineStatus &&
+                                      privacySettings.lastSeenVis !== "Nobody" &&
+                                      !blockedThreadIds.has(activeThread.id) &&
+                                      !activeThread.blockedByPeer;
+                                    const lastSeenLabel = canShowLastSeen
+                                      ? formatLastSeen(
+                                          lastSeenByPeerId[activeThread.peerId] ??
+                                            activeThread.lastSeenAt
+                                        )
+                                      : null;
+                                    return (
+                                      lastSeenLabel ||
+                                      activeThread.noteText ||
+                                      `${activeThread.handle} · offline`
+                                    );
+                                  })()}
                         </p>
                       </div>
                     </button>

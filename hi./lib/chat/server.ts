@@ -45,6 +45,7 @@ export interface SerializedThread {
   peerId: string;
   isSelf: boolean;
   online: boolean;
+  lastSeenAt?: string | null;
   name: string;
   handle: string;
   initials: string;
@@ -294,6 +295,8 @@ async function fetchUserConversations(currentUserId: string) {
           statusNote: true,
           privacySettings: true,
           blockedUserIds: true,
+          lastSeenAt: true,
+          updatedAt: true,
         },
       },
       userB: {
@@ -305,6 +308,8 @@ async function fetchUserConversations(currentUserId: string) {
           statusNote: true,
           privacySettings: true,
           blockedUserIds: true,
+          lastSeenAt: true,
+          updatedAt: true,
         },
       },
       messages: {
@@ -399,6 +404,10 @@ export async function listUserConversationsWithSelfAvatar(
       peerId: peer.id,
       isSelf,
       online: isSelf ? true : hidePeerOnline ? false : isUserOnline(peer.id),
+      lastSeenAt:
+        isSelf || hidePeerOnline
+          ? null
+          : (peer.lastSeenAt ?? peer.updatedAt).toISOString(),
       blockedByMe,
       blockedByPeer,
       name: isSelf ? "Saved Messages" : peer.name,
