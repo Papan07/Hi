@@ -338,7 +338,7 @@ export function notifyIncomingMessage(params: {
       const notif = new Notification(params.title, {
         body: displayBody,
         tag: `hiee-msg-${params.conversationId}`,
-        icon: "/logo.png",
+        icon: "/icon.png",
       });
       notif.onclick = () => {
         window.focus();
@@ -388,7 +388,7 @@ export function notifyIncomingCall(params: {
         body: "Tap to answer on Hiee!",
         tag: "hiee-incoming-call",
         requireInteraction: true,
-        icon: "/logo.png",
+        icon: "/icon.png",
       });
       notif.onclick = () => {
         window.focus();

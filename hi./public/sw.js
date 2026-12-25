@@ -26,8 +26,8 @@ self.addEventListener("push", (event) => {
   const tasks = [
     self.registration.showNotification(title, {
       body,
-      icon: "/logo.png",
-      badge: "/logo.png",
+      icon: "/icon.png",
+      badge: "/icon.png",
       tag: isCall
         ? "hiee-incoming-call"
         : `hiee-msg-${data.conversationId || "chat"}`,
