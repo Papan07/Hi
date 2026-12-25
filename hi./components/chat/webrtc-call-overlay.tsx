@@ -285,6 +285,26 @@ export function WebRtcCallOverlay({
   }, [popupStream, status, callType, minimized, showingSelfMain]);
 
   useEffect(() => {
+    const resumeVideos = () => {
+      if (mainVideoRef.current && mainStream) {
+        void mainVideoRef.current.play().catch(() => {});
+      }
+      if (popupVideoRef.current && popupStream) {
+        void popupVideoRef.current.play().catch(() => {});
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") resumeVideos();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("hiee-app-resumed", resumeVideos);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("hiee-app-resumed", resumeVideos);
+    };
+  }, [mainStream, popupStream]);
+
+  useEffect(() => {
     if (remoteAudioRef.current && remoteStream) {
       remoteAudioRef.current.srcObject = remoteStream;
       remoteAudioRef.current.muted = hasNativeSpeakerBridge
@@ -557,7 +577,7 @@ export function WebRtcCallOverlay({
                     <div className="flex shrink-0 items-center gap-1.5">
                       {(() => {
                         const existingParticipant = activeParticipants.find(
-                          (p) => p.peer.peerId === contact.peerId
+                          (p) => p.peer.id === contact.peerId
                         );
                         if (existingParticipant) {
                           return (

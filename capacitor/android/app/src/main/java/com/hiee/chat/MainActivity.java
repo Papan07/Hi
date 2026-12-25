@@ -355,12 +355,30 @@ public class MainActivity extends BridgeActivity {
         dispatchPendingCallActionToWebView();
         if (isOngoingCall) {
             applyCallAudioRoute(callSpeakerOn);
+            WebView webView = this.bridge != null ? this.bridge.getWebView() : null;
+            if (webView != null) {
+                webView.post(() ->
+                    webView.evaluateJavascript(
+                        "window.dispatchEvent(new Event('hiee-app-resumed'));",
+                        null
+                    )
+                );
+            }
         }
     }
 
     @Override
     public void onPause() {
         CallNotificationHelper.isAppForeground = false;
+        if (isOngoingCall && this.bridge != null && this.bridge.getWebView() != null) {
+            WebView webView = this.bridge.getWebView();
+            webView.post(() ->
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new Event('hiee-app-paused'));",
+                    null
+                )
+            );
+        }
         super.onPause();
         CookieManager.getInstance().flush();
         if (isOngoingCall && this.bridge != null && this.bridge.getWebView() != null) {

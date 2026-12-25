@@ -117,6 +117,8 @@ export function useWebRtcCall({
   const speakerOnRef = useRef(false);
   const facingModeRef = useRef<"user" | "environment">("user");
   const acceptingRef = useRef(false);
+  const wasBackgroundedInVideoRef = useRef(false);
+  const recoveringCameraRef = useRef(false);
 
   useEffect(() => {
     statusRef.current = status;
@@ -174,6 +176,8 @@ export function useWebRtcCall({
     cameraOffRef.current = false;
     speakerOnRef.current = false;
     facingModeRef.current = "user";
+    wasBackgroundedInVideoRef.current = false;
+    recoveringCameraRef.current = false;
     setMicMuted(false);
     setCameraOff(false);
     setSpeakerOn(false);
@@ -245,6 +249,120 @@ export function useWebRtcCall({
     }, 1000);
     return () => clearInterval(timer);
   }, [status]);
+
+  const refreshLocalVideoTrack = useCallback(async () => {
+    if (
+      recoveringCameraRef.current ||
+      !localStreamRef.current ||
+      callTypeRef.current !== "video" ||
+      cameraOffRef.current ||
+      (statusRef.current !== "outgoing" && statusRef.current !== "connected") ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      return;
+    }
+
+    recoveringCameraRef.current = true;
+    try {
+      const facing = facingModeRef.current;
+      let newCamStream: MediaStream;
+      try {
+        newCamStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: facing },
+          audio: false,
+        });
+      } catch {
+        newCamStream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
+
+      const newVideoTrack = newCamStream.getVideoTracks()[0];
+      if (!newVideoTrack) return;
+
+      if (!localStreamRef.current || callTypeRef.current !== "video") {
+        newVideoTrack.stop();
+        return;
+      }
+
+      const oldTracks = localStreamRef.current.getVideoTracks();
+      oldTracks.forEach((t) => {
+        t.stop();
+        localStreamRef.current?.removeTrack(t);
+      });
+      localStreamRef.current.addTrack(newVideoTrack);
+      newVideoTrack.enabled = !cameraOffRef.current;
+
+      for (const session of peersMapRef.current.values()) {
+        const videoSender = session.pc
+          .getSenders()
+          .find((s) => s.track?.kind === "video");
+        if (videoSender) {
+          await videoSender.replaceTrack(newVideoTrack);
+        }
+      }
+
+      setLocalStream(new MediaStream(localStreamRef.current.getTracks()));
+    } catch {
+      // Ignore transient camera re-acquisition errors.
+    } finally {
+      recoveringCameraRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleAppPaused = () => {
+      if (
+        callTypeRef.current === "video" &&
+        (statusRef.current === "outgoing" || statusRef.current === "connected")
+      ) {
+        wasBackgroundedInVideoRef.current = true;
+      }
+    };
+
+    const handleAppResumed = () => {
+      if (
+        callTypeRef.current !== "video" ||
+        cameraOffRef.current ||
+        (statusRef.current !== "outgoing" && statusRef.current !== "connected")
+      ) {
+        wasBackgroundedInVideoRef.current = false;
+        return;
+      }
+
+      const currentVideoTrack = localStreamRef.current?.getVideoTracks()[0];
+      const trackDead =
+        !currentVideoTrack ||
+        currentVideoTrack.readyState === "ended" ||
+        currentVideoTrack.muted;
+
+      if (wasBackgroundedInVideoRef.current || trackDead) {
+        wasBackgroundedInVideoRef.current = false;
+        void refreshLocalVideoTrack();
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        handleAppPaused();
+      } else if (document.visibilityState === "visible") {
+        handleAppResumed();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", handleAppResumed);
+    window.addEventListener("hiee-app-paused", handleAppPaused);
+    window.addEventListener("hiee-app-resumed", handleAppResumed);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", handleAppResumed);
+      window.removeEventListener("hiee-app-paused", handleAppPaused);
+      window.removeEventListener("hiee-app-resumed", handleAppResumed);
+    };
+  }, [refreshLocalVideoTrack]);
 
   useEffect(() => {
     return () => {
@@ -636,6 +754,8 @@ export function useWebRtcCall({
       });
     }
     facingModeRef.current = "user";
+    wasBackgroundedInVideoRef.current = false;
+    recoveringCameraRef.current = false;
     localStreamRef.current = stream;
     setLocalStream(stream);
     return stream;
